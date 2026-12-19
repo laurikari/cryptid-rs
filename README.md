@@ -67,15 +67,18 @@ use cryptid_rs::{CryptidField, Field};
 struct UserId(Field<UserIdMarker>);
 ```
 
+All three PostgreSQL adapters support both `Field<T>` and derived IDs.
+
 | Feature | Adds |
 | --- | --- |
-| `diesel` | PostgreSQL `BIGINT` support for `Field<T>` and derived IDs via Diesel 2 |
-| `sqlx` | PostgreSQL `BIGINT` support for `Field<T>` and derived IDs via SQLx 0.8. The application chooses its runtime and TLS features. |
+| `diesel` | PostgreSQL `BIGINT` support via Diesel 2 |
+| `postgres-types` | PostgreSQL `BIGINT` support for `postgres` and `tokio-postgres` |
+| `sqlx` | PostgreSQL `BIGINT` support via SQLx 0.8. The application chooses its runtime and TLS features. |
 | `utoipa` | OpenAPI string schemas for derived IDs. Enables `derive`. |
 
-For Diesel, derive `Debug` on your ID wrapper as shown above.
-PostgreSQL stores the raw integer. The adapters preserve its bits, so values
-above `i64::MAX` appear as negative `BIGINT`s.
+For Diesel and `postgres-types`, derive `Debug` on your ID wrapper as shown
+above. All three PostgreSQL adapters preserve the raw integer's bits, so
+values above `i64::MAX` appear as negative `BIGINT`s.
 
 ## Web handlers
 

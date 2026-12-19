@@ -3,6 +3,8 @@
 mod codec;
 mod config;
 mod field;
+#[cfg(feature = "postgres-types")]
+mod postgres;
 
 pub use codec::{Codec, Error};
 pub use config::{Config, ConfigError};
@@ -23,4 +25,6 @@ pub mod __private {
     #[cfg(feature = "utoipa")]
     pub use utoipa;
     pub use uuid;
+    #[cfg(feature = "postgres-types")]
+    pub use {crate::postgres::PgError, bytes, postgres_types};
 }
