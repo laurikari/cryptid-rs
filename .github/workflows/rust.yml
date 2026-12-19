@@ -1,24 +1,19 @@
 name: Rust
 
-on:
-  push:
-    branches: [ "*" ]
-  pull_request:
-    branches: [ "*" ]
+on: [push, pull_request]
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  build:
-
+  test:
     runs-on: ubuntu-latest
-
     steps:
-    - uses: actions/checkout@v4
-    - name: Build
-      run: cargo build --verbose
-    - name: Run tests
-      run: cargo test --verbose
-    - name: Test optional integrations
-      run: cargo test --all-features --verbose
+      - uses: actions/checkout@v4
+      - run: cargo fmt --all --check
+      - run: cargo test
+      - run: cargo test --features derive --test derive
+      - run: cargo test --workspace --all-features
+      - name: Check optional README example
+        run: cargo test --all-features --doc -- --ignored
+      - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
