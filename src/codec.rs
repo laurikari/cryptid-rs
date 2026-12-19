@@ -208,7 +208,7 @@ fn integer_width(num: u64, min_width: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rand::Rng;
+    use rand::RngExt;
 
     #[test]
     fn test_defaults() {
@@ -315,9 +315,9 @@ mod tests {
 
     #[test]
     fn roundtrips_at_every_width() {
-        use rand::{rngs::StdRng, SeedableRng};
+        use rand::{rngs::SmallRng, SeedableRng};
 
-        let mut rng = StdRng::seed_from_u64(42);
+        let mut rng = SmallRng::seed_from_u64(42);
         let config = Config::new(&[7; 32]);
         for tag in 4..=8 {
             for pad in 3..=8 {
