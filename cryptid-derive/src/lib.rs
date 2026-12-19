@@ -4,7 +4,7 @@ use syn::{parse_macro_input, Data, DeriveInput, Error, Fields, LitStr, Result};
 
 /// Derive an ID wrapper and its type marker for a single-field tuple struct.
 ///
-/// Diesel requires the wrapper to implement `Debug`.
+/// Diesel and postgres-types require the wrapper to implement `Debug`.
 ///
 /// ```ignore
 /// #[derive(Debug, cryptid_rs::CryptidField)]
@@ -129,6 +129,32 @@ fn expand(input: DeriveInput) -> Result<proc_macro2::TokenStream> {
         }
     });
 
+    let postgres_impl = cfg!(feature = "postgres-types").then(|| quote! {
+        use ::cryptid_rs::__private::{bytes, postgres_types as pg_types};
+
+        impl pg_types::ToSql for #name {
+            fn to_sql(&self, ty: &pg_types::Type, out: &mut bytes::BytesMut) -> Result<pg_types::IsNull, ::cryptid_rs::__private::PgError> {
+                pg_types::ToSql::to_sql(&self.0, ty, out)
+            }
+
+            fn accepts(ty: &pg_types::Type) -> bool {
+                <::cryptid_rs::Field<#marker> as pg_types::ToSql>::accepts(ty)
+            }
+
+            pg_types::to_sql_checked!();
+        }
+
+        impl<'a> pg_types::FromSql<'a> for #name {
+            fn from_sql(ty: &pg_types::Type, raw: &'a [u8]) -> Result<Self, ::cryptid_rs::__private::PgError> {
+                pg_types::FromSql::from_sql(ty, raw).map(Self)
+            }
+
+            fn accepts(ty: &pg_types::Type) -> bool {
+                <::cryptid_rs::Field<#marker> as pg_types::FromSql>::accepts(ty)
+            }
+        }
+    });
+
     let schema_impl = cfg!(feature = "utoipa").then(|| {
         let pattern = format!(r"^{}_[0-9A-Za-z]+$", prefix.replace('.', r"\."));
         let example = format!("{prefix}_1a2b3c4d5ef");
@@ -234,6 +260,7 @@ fn expand(input: DeriveInput) -> Result<proc_macro2::TokenStream> {
 
             #diesel_impl
             #sqlx_impl
+            #postgres_impl
             #schema_impl
         };
     })

@@ -56,7 +56,7 @@ pub trait TypeMarker: std::fmt::Debug {
 /// A type-safe object ID backed by a `u64`.
 ///
 /// Serde and [`std::fmt::Display`] use a prefixed string. The optional
-/// Diesel and SQLx integrations use the raw PostgreSQL `BIGINT` value.
+/// Diesel, SQLx and postgres-types integrations use the raw PostgreSQL `BIGINT` value.
 ///
 /// Initialize [`Config::set_global`] before formatting or encoding IDs. Without
 /// a global or thread-local configuration, formatting and [`Self::encode_uuid`]
@@ -65,7 +65,7 @@ pub trait TypeMarker: std::fmt::Debug {
 #[cfg_attr(feature = "diesel", diesel(sql_type = BigInt))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Field<T: TypeMarker> {
-    id: u64,
+    pub(crate) id: u64,
     _marker: std::marker::PhantomData<T>,
 }
 
