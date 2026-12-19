@@ -46,7 +46,7 @@
 //!     pub id: ExampleId,
 //! }
 //!
-//! cryptid_rs::Config::set_global(cryptid_rs::Config::new(b"your-secure-key"));
+//! cryptid_rs::Config::set_global(cryptid_rs::Config::new(b"your-secure-key")).unwrap();
 //! let obj = Example {id: ExampleId::from(12345)};
 //! let obj_str = serde_json::to_string(&obj).unwrap();
 //! assert_eq!(obj_str, "{\"id\":\"example_VgwPy6rwatl\"}");
