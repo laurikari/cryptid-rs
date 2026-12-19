@@ -2,7 +2,6 @@ use std::fmt;
 
 use aes::Aes256;
 use fpe::ff1::{BinaryNumeralString, FF1};
-use hkdf::Hkdf;
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
 use uuid::Uuid;
@@ -11,8 +10,9 @@ use crate::Config;
 
 type HmacSha256 = Hmac<Sha256>;
 
-/// Error returned for encode/decode errors.
-#[derive(Debug, PartialEq)]
+/// A configuration or decoding error.
+#[derive(Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Error {
     DecodingFailed,
     DecryptionFailed,
@@ -26,21 +26,11 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
-            Error::DecodingFailed => {
-                write!(f, "Decoding string failed")
-            }
-            Error::DecryptionFailed => {
-                write!(f, "FF1 decryption failed")
-            }
-            Error::NotConfigured => {
-                write!(f, "initialize Config before using Field")
-            }
-            Error::IncorrectMAC => {
-                write!(f, "Incorrect MAC")
-            }
-            Error::InvalidDataLength => {
-                write!(f, "Invalid data length")
-            }
+            Error::DecodingFailed => f.write_str("invalid base62 identifier"),
+            Error::DecryptionFailed => f.write_str("FF1 decryption failed"),
+            Error::NotConfigured => f.write_str("initialize Config before using Field"),
+            Error::IncorrectMAC => f.write_str("incorrect MAC"),
+            Error::InvalidDataLength => f.write_str("invalid data length"),
             Error::SentinelMismatch { received, expected } => {
                 write!(f, "Sentinel byte was {received}, expected {expected}")
             }
@@ -59,13 +49,19 @@ impl From<base62::DecodeError> for Error {
 
 impl std::error::Error for Error {}
 
-// Maximum number of bytes we can base62 encode (an u128).
-const MAX_BUFFER: usize = 16;
-
-// The sentinel byte, in case we don't fill the full 16 bytes.
 const SENTINEL: u8 = 1;
 
-/// Core encoder/decoder.
+/// Encodes and decodes one type of identifier without using global state.
+///
+/// ```
+/// use cryptid_rs::{Codec, Config};
+///
+/// let config = Config::new(&[7; 32]); // Example key only.
+/// let users = Codec::new("user", &config);
+/// let id = users.encode(12345);
+/// assert_eq!(users.decode(&id), Ok(12345));
+/// assert_eq!(users.decode_uuid(users.encode_uuid(12345)), Ok(12345));
+/// ```
 pub struct Codec {
     ff1: FF1<Aes256>,
     hmac: HmacSha256,
@@ -75,267 +71,138 @@ pub struct Codec {
 }
 
 impl Codec {
-    /// Creates a new `Codec` instance with the given name and key.
+    /// Derives separate FF1 and HMAC keys for this object type.
     ///
-    /// The `name` is used as a prefix in the encoded output and to derive a prefix-specifc
-    /// key together with the master `key`.
-    ///
-    /// **Security note:** In order to be secure, you must provide a secure random `key`
-    /// with sufficient entropy, and manage it appropriately.
-    ///
-    /// # Arguments
-    ///
-    /// * `name` - A string slice that holds the name of the codec.
-    /// * `key` - A byte slice that holds the master key for encryption and MAC.
-    ///
-    /// # Returns
-    ///
-    /// A new instance of `Codec`.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use cryptid_rs::{Config, Codec};
-    ///
-    /// let codec = Codec::new("example", &Config::new(b"your-secure-key"));
-    /// ```
-    pub fn new(name: &str, config: &Config) -> Codec {
-        let hkdf = Hkdf::<Sha256>::new(None, &config.key);
-        let mut ff1_key = [0u8; 32];
-        let mut hmac_key = [0u8; 32];
-        hkdf.expand(format!("{name}/ff1").as_bytes(), &mut ff1_key)
-            .expect("Length 32 should be valid");
-        hkdf.expand(format!("{name}/hmac").as_bytes(), &mut hmac_key)
-            .expect("Length 32 should be valid");
-        Codec {
-            ff1: FF1::<Aes256>::new(&ff1_key, 2).expect("Radix 2 should be valid"),
-            hmac: HmacSha256::new_from_slice(&hmac_key).expect("Key length 32 should be valid"),
-            hmac_length: config.hmac_length as usize,
-            prefix: format!("{name}_"),
-            zero_pad_length: config.zero_pad_length as usize,
-        }
-    }
-
-    /// Encodes a given numeric value into a secure string representation.
-    ///
-    /// This method applies format-preserving encryption to the number and
-    /// then encodes it into a base62 string with a prefix. It also appends
-    /// an HMAC for integrity verification.
-    ///
-    /// # Arguments
-    ///
-    /// * `num` - The 64-bit unsigned integer to be encoded.
-    ///
-    /// # Returns
-    ///
-    /// A `Result` which is `Ok` containing the encoded string if successful,
-    /// or an `Error` if encoding fails.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use cryptid_rs::{Codec, Config};
-    ///
-    /// let codec = Codec::new("example", &Config::new(b"your-secure-key"));
-    /// let encoded = codec.encode(12345);
-    ///
-    /// assert_eq!(encoded, "example_VgwPy6rwatl");
-    /// ```
-    pub fn encode(&self, num: u64) -> String {
-        let encoded = base62::encode(self.encode_u128(num));
-        format!("{}{}", self.prefix, encoded)
-    }
-
-    /// Encrypts `num` into a 128 bit value.  Note that high order bits may be zeroes,
-    /// so that a short string representation can be made.
-    fn encode_u128(&self, num: u64) -> u128 {
-        let bytes = encrypt_number(
-            &self.ff1,
-            &self.hmac,
-            self.hmac_length,
-            self.zero_pad_length,
-            num,
-        );
-        let mut num_array = [0u8; MAX_BUFFER];
-        num_array[..bytes.len()].copy_from_slice(&bytes);
-        if bytes.len() < num_array.len() {
-            num_array[bytes.len()] = SENTINEL;
-        }
-        u128::from_le_bytes(num_array)
-    }
-
-    /// Encrypts `num` into an UUID.  This is useful in situations where using an UUID is
-    /// forced by some interface.  Otherwise you should use the default type safe strings.
-    pub fn encode_uuid(&self, num: u64) -> Uuid {
-        // 8 bytes for hmac and 8 bytes for payload gets us a nice random 128 bit value.
-        let vec = encrypt_number(&self.ff1, &self.hmac, 8, 8, num);
-        let num = u128::from_le_bytes(vec.try_into().expect("Should have exactly 16 bytes"));
-        Uuid::from_u128_le(num)
-    }
-
-    /// Decodes a previously encrypted UUID back into its original numeric value.
-    ///
-    /// # Arguments
-    ///
-    /// * `uuid` - The UUID to be decoded.
-    ///
-    /// # Returns
-    ///
-    /// A `Result` which is `Ok` containing the decoded 64-bit unsigned integer if successful,
-    /// or an `Error` if decoding fails.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use cryptid_rs::{Codec, Config};
-    /// use uuid::Uuid;
-    ///
-    /// let codec = Codec::new("test", &Config::new(b"Test key here"));
-    /// let uuid = codec.encode_uuid(0);
-    /// let decoded = codec.decode_uuid(uuid).unwrap();
-    ///
-    /// assert_eq!(decoded, 0);
-    /// ```
-    pub fn decode_uuid(&self, uuid: Uuid) -> Result<u64, Error> {
-        let bytes = uuid.to_u128_le().to_le_bytes();
-        decrypt_number(&self.ff1, &self.hmac, 8, 8, &bytes)
-    }
-
-    /// Decodes a previously encoded string back into its original numeric value.
-    ///
-    /// This method first verifies the integrity of the encoded data using HMAC,
-    /// and then applies format-preserving decryption to retrieve the original number.
-    /// It expects the encoded data to start with the correct prefix.
-    ///
-    /// # Arguments
-    ///
-    /// * `encoded` - A string slice representing the encoded data.
-    ///
-    /// # Returns
-    ///
-    /// A `Result` which is `Ok` containing the decoded 64-bit unsigned integer if successful,
-    /// or an `Error` if decoding fails.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use cryptid_rs::{Codec, Config};
-    ///
-    /// let codec = Codec::new("example", &Config::new(b"your-secure-key"));
-    /// let decoded = codec.decode("example_VgwPy6rwatl").unwrap();
-    ///
-    /// assert_eq!(decoded, 12345);
-    /// ```
-    pub fn decode(&self, encoded: &str) -> Result<u64, Error> {
-        // Ensure prefix matches (from last underscore).
-        let received = match encoded.rfind('_') {
-            None => "".to_string(),
-            Some(i) => encoded[..i + 1].to_string(),
+    /// Choose a unique, stable, URL-safe name without the trailing separator.
+    pub fn new(name: &str, config: &Config) -> Self {
+        let derive_key = |purpose: &[u8]| {
+            let mut key = [0; 32];
+            config
+                .hkdf
+                .expand_multi_info(&[name.as_bytes(), purpose], &mut key)
+                .expect("32 bytes is a valid HKDF-SHA256 output length");
+            key
         };
-        if received != self.prefix {
-            let expected = self.prefix.clone();
-            return Err(Error::InvalidPrefix { received, expected });
+        Self {
+            ff1: FF1::new(&derive_key(b"/ff1"), 2).expect("binary radix"),
+            hmac: HmacSha256::new_from_slice(&derive_key(b"/hmac")).expect("32-byte HMAC key"),
+            hmac_length: config.hmac_length.into(),
+            prefix: format!("{name}_"),
+            // A full tag and a u64 leave no space for a length marker.
+            zero_pad_length: if config.hmac_length == 8 {
+                8
+            } else {
+                config.zero_pad_length.into()
+            },
         }
+    }
 
-        let tail = &encoded[self.prefix.len()..];
-        let num = base62::decode(tail).map_err(Error::from)?;
-        let num_array = num.to_le_bytes();
+    /// Returns the type prefix and the authenticated integer in base62.
+    pub fn encode(&self, num: u64) -> String {
+        let bytes = self.encrypt(num, self.zero_pad_length, self.hmac_length);
+        format!(
+            "{}{}",
+            self.prefix,
+            base62::encode(u128::from_le_bytes(bytes))
+        )
+    }
 
-        let length;
-        if self.hmac_length + self.zero_pad_length < MAX_BUFFER {
-            length = last_nonzero(&num_array);
-            if num_array[length] != SENTINEL {
+    /// Checks the prefix, framing and HMAC before decrypting an ID.
+    pub fn decode(&self, encoded: &str) -> Result<u64, Error> {
+        let (received, tail) = encoded.split_at(encoded.rfind('_').map_or(0, |i| i + 1));
+        if received != self.prefix {
+            return Err(Error::InvalidPrefix {
+                received: received.to_owned(),
+                expected: self.prefix.clone(),
+            });
+        }
+        // A base62 u128 has at most 22 digits and no leading zeros.
+        if tail.len() > 22 || (tail.len() > 1 && tail.starts_with('0')) {
+            return Err(Error::DecodingFailed);
+        }
+        let bytes = base62::decode(tail)?.to_le_bytes();
+        let data = if self.hmac_length == 8 {
+            &bytes[..]
+        } else {
+            let end = bytes.iter().rposition(|&b| b != 0).unwrap_or(0);
+            if bytes[end] != SENTINEL {
                 return Err(Error::SentinelMismatch {
-                    received: num_array[length],
+                    received: bytes[end],
                     expected: SENTINEL,
                 });
             }
-        } else {
-            length = MAX_BUFFER;
+            &bytes[..end]
+        };
+        self.decrypt(data, self.zero_pad_length, self.hmac_length)
+    }
+
+    /// Stores the full eight-byte integer and eight-byte tag in a UUID.
+    ///
+    /// The UUID serves as a 128-bit container with no fixed version or variant.
+    pub fn encode_uuid(&self, num: u64) -> Uuid {
+        Uuid::from_bytes(self.encrypt(num, 8, 8))
+    }
+
+    /// Verifies and decrypts a UUID for this object type.
+    pub fn decode_uuid(&self, uuid: Uuid) -> Result<u64, Error> {
+        self.decrypt(uuid.as_bytes(), 8, 8)
+    }
+
+    // Little-endian ciphertext and tag, followed by a marker when the width
+    // varies. This preserves high zero bytes when converting through u128.
+    fn encrypt(&self, num: u64, min_width: usize, tag_len: usize) -> [u8; 16] {
+        let width = integer_width(num, min_width);
+        let plaintext = BinaryNumeralString::from_bytes_le(&num.to_le_bytes()[..width]);
+        let ciphertext = self
+            .ff1
+            .encrypt(&[], &plaintext)
+            .expect("validated binary FF1 input of 3 to 8 bytes")
+            .to_bytes_le();
+        let tag = self
+            .hmac
+            .clone()
+            .chain_update(&ciphertext)
+            .finalize()
+            .into_bytes();
+
+        let mut bytes = [0; 16];
+        let end = width + tag_len;
+        bytes[..width].copy_from_slice(&ciphertext);
+        bytes[width..end].copy_from_slice(&tag[..tag_len]);
+        if end < bytes.len() {
+            bytes[end] = SENTINEL;
         }
+        bytes
+    }
 
-        decrypt_number(
-            &self.ff1,
-            &self.hmac,
-            self.hmac_length,
-            self.zero_pad_length,
-            &num_array[..length],
-        )
+    fn decrypt(&self, data: &[u8], min_width: usize, tag_len: usize) -> Result<u64, Error> {
+        if !(min_width + tag_len..=8 + tag_len).contains(&data.len()) {
+            return Err(Error::InvalidDataLength);
+        }
+        let (ciphertext, tag) = data.split_at(data.len() - tag_len);
+        self.hmac
+            .clone()
+            .chain_update(ciphertext)
+            .verify_truncated_left(tag)
+            .map_err(|_| Error::IncorrectMAC)?;
+
+        let plaintext = self
+            .ff1
+            .decrypt(&[], &BinaryNumeralString::from_bytes_le(ciphertext))
+            .map_err(|_| Error::DecryptionFailed)?
+            .to_bytes_le();
+        let mut bytes = [0; 8];
+        bytes[..plaintext.len()].copy_from_slice(&plaintext);
+        let num = u64::from_le_bytes(bytes);
+        if integer_width(num, min_width) != plaintext.len() {
+            return Err(Error::InvalidDataLength);
+        }
+        Ok(num)
     }
 }
 
-fn last_nonzero(bytes: &[u8]) -> usize {
-    bytes.iter().rposition(|&b| b != 0).unwrap_or(0)
-}
-
-// Returns a memory representanion of `num` as a byte vector in little-endian byte
-// order, leaving out trailing zero bytes beyond `min_length`.
-fn num_to_le_vec(num: u64, min_length: usize) -> Vec<u8> {
-    let bytes = num.to_le_bytes();
-    let prefix_length = (last_nonzero(&bytes) + 1).max(min_length);
-    bytes[..prefix_length].to_vec()
-}
-
-fn le_vec_to_num(bytes: &[u8]) -> u64 {
-    let mut arr = [0; 8];
-    arr[..bytes.len()].copy_from_slice(bytes);
-    u64::from_le_bytes(arr)
-}
-
-fn encrypt_number(
-    ff1: &FF1<Aes256>,
-    hmac: &HmacSha256,
-    hmac_length: usize,
-    zero_pad_length: usize,
-    num: u64,
-) -> Vec<u8> {
-    // Encrypt `num` using form-preserving encryption.
-    let pt = num_to_le_vec(num, zero_pad_length);
-    let encrypted_num = ff1
-        .encrypt(&[], &BinaryNumeralString::from_bytes_le(&pt))
-        .expect("Radix 2 should be valid")
-        .to_bytes_le();
-
-    // Compute a truncated MAC from the ciphertext.
-    let mut hmac: HmacSha256 = hmac.clone();
-    hmac.update(&encrypted_num);
-    let truncated_mac = &hmac.finalize().into_bytes()[..hmac_length];
-
-    // Return the combined bytes.
-    let mut result = encrypted_num.to_vec();
-    result.extend_from_slice(truncated_mac);
-
-    result
-}
-
-fn decrypt_number(
-    ff1: &FF1<Aes256>,
-    hmac: &HmacSha256,
-    hmac_length: usize,
-    zero_pad_length: usize,
-    encrypted_data: &[u8],
-) -> Result<u64, Error> {
-    if encrypted_data.len() < hmac_length + zero_pad_length {
-        return Err(Error::InvalidDataLength);
-    }
-    let (encrypted_num, received_mac) = encrypted_data.split_at(encrypted_data.len() - hmac_length);
-
-    // Verify MAC
-    let mut hmac_clone: HmacSha256 = hmac.clone();
-    hmac_clone.update(encrypted_num);
-    let truncated_mac = &hmac_clone.finalize().into_bytes()[..hmac_length];
-    if truncated_mac != received_mac {
-        return Err(Error::IncorrectMAC);
-    }
-
-    // Decrypt the number
-    let decrypted_num = ff1
-        .decrypt(&[], &BinaryNumeralString::from_bytes_le(encrypted_num))
-        .map_err(|_| Error::DecryptionFailed)?;
-
-    // Convert decrypted bytes back to number
-    let num: u64 = le_vec_to_num(&decrypted_num.to_bytes_le());
-    Ok(num)
+fn integer_width(num: u64, min_width: usize) -> usize {
+    min_width.max(8 - num.leading_zeros() as usize / 8)
 }
 
 #[cfg(test)]
@@ -346,7 +213,7 @@ mod tests {
     #[test]
     fn test_defaults() {
         let codec = Codec::new("test", &Config::new(b"Test key here"));
-        let test_cases = vec![
+        let test_cases = [
             (0, "test_g1HdsEGpXp5"),
             (1, "test_bTPc8uxHEwv"),
             (2, "test_dZ0iJdcLBgB"),
@@ -382,63 +249,21 @@ mod tests {
     }
 
     #[test]
-    fn test_uuid_roundtrip() {
-        let codec = Codec::new("test", &Config::new(b"Test key here"));
-        let mut rng = rand::rng();
-
-        for _ in 0..1_000 {
-            let number: u64 = rng.random();
-            let uuid = codec.encode_uuid(number);
-            let decoded = codec.decode_uuid(uuid).expect("Decoding failed");
-
-            assert_eq!(decoded, number, "Failed at number: {}", number);
+    fn full_width_format() {
+        let config = Config::new(b"Test key here").hmac_length(8).unwrap();
+        let codec = Codec::new("test", &config);
+        let explicit = Codec::new("test", &config.zero_pad_length(8).unwrap());
+        for (num, expected) in [
+            (0, "test_6XNFaHOCeuIBNvRT4pIrVZ"),
+            (1, "test_1m9BJW23Jk5hSIlfPxoboZ"),
+            (2, "test_2MpvWPgnp5j1dIqFnJVOjU"),
+            (123, "test_1BirgT1ZJhfSsKFLgxA5gt"),
+            (u64::MAX, "test_5vegfyOLrrmwtgznQByI4J"),
+        ] {
+            assert_eq!(codec.encode(num), expected);
+            assert_eq!(explicit.encode(num), expected);
+            assert_eq!(codec.decode(expected), Ok(num));
         }
-    }
-
-    #[test]
-    fn test_long() {
-        let config = Config::new(b"Test key here")
-            .hmac_length(8)
-            .unwrap()
-            .zero_pad_length(8)
-            .unwrap();
-        let codec = Codec::new("test", &config);
-        assert_eq!(codec.encode(0), "test_6XNFaHOCeuIBNvRT4pIrVZ");
-        assert_eq!(codec.encode(1), "test_1m9BJW23Jk5hSIlfPxoboZ");
-        assert_eq!(codec.encode(2), "test_2MpvWPgnp5j1dIqFnJVOjU");
-        assert_eq!(codec.encode(123), "test_1BirgT1ZJhfSsKFLgxA5gt");
-        assert_eq!(codec.encode(u64::MAX), "test_5vegfyOLrrmwtgznQByI4J");
-        assert_eq!(codec.decode("test_6XNFaHOCeuIBNvRT4pIrVZ").unwrap(), 0);
-        assert_eq!(codec.decode("test_1m9BJW23Jk5hSIlfPxoboZ").unwrap(), 1);
-        assert_eq!(codec.decode("test_2MpvWPgnp5j1dIqFnJVOjU").unwrap(), 2);
-        assert_eq!(codec.decode("test_1BirgT1ZJhfSsKFLgxA5gt").unwrap(), 123);
-        assert_eq!(
-            codec.decode("test_5vegfyOLrrmwtgznQByI4J").unwrap(),
-            u64::MAX
-        );
-    }
-
-    #[test]
-    fn test_short() {
-        let config = Config::new(b"Test key here")
-            .hmac_length(0)
-            .unwrap()
-            .zero_pad_length(3)
-            .unwrap();
-        let codec = Codec::new("test", &config);
-        assert_eq!(codec.encode(0), "test_1zG8O");
-        assert_eq!(codec.encode(1), "test_1R8PN");
-        assert_eq!(codec.encode(2), "test_1nzgo");
-        assert_eq!(codec.encode(123), "test_1YqNT");
-        assert_eq!(codec.encode(u64::MAX), "test_Mlu72Yai97j");
-        assert_eq!(codec.decode("test_1zG8O").unwrap(), 0);
-        assert_eq!(codec.decode("test_1R8PN").unwrap(), 1);
-        assert_eq!(codec.decode("test_1nzgo").unwrap(), 2);
-        assert_eq!(codec.decode("test_1YqNT").unwrap(), 123);
-        assert_eq!(codec.decode("test_Mlu72Yai97j").unwrap(), u64::MAX);
-
-        // Without HMAC, pretty much anything decodes to some number.
-        assert_eq!(codec.decode("test_1helloall").unwrap(), 20580488769766);
     }
 
     #[test]
@@ -489,16 +314,101 @@ mod tests {
     }
 
     #[test]
-    fn test_random_roundtrips() {
-        let codec = Codec::new("test", &Config::new(b"Test key here"));
-        let mut rng = rand::rng();
+    fn roundtrips_at_every_width() {
+        use rand::{rngs::StdRng, SeedableRng};
 
-        for _ in 0..10_000 {
-            let number: u64 = rng.random();
-            let encoded = codec.encode(number);
-            let decoded = codec.decode(&encoded).expect("Decoding failed");
-
-            assert_eq!(decoded, number, "Failed at number: {}", number);
+        let mut rng = StdRng::seed_from_u64(42);
+        let config = Config::new(&[7; 32]);
+        for tag in 4..=8 {
+            for pad in 3..=8 {
+                let settings = config
+                    .clone()
+                    .hmac_length(tag)
+                    .unwrap()
+                    .zero_pad_length(pad)
+                    .unwrap();
+                let codec = Codec::new("user_id", &settings);
+                let check = |num| {
+                    let encoded = codec.encode(num);
+                    assert_eq!(codec.decode(&encoded), Ok(num), "tag={tag} pad={pad}");
+                };
+                check(0);
+                check(u64::MAX);
+                for width in 0..8 {
+                    let boundary = 1u64 << (8 * width);
+                    check(boundary - 1);
+                    check(boundary);
+                    for _ in 0..42 {
+                        check(rng.random::<u64>() >> (8 * width));
+                    }
+                }
+            }
         }
+        let codec = Codec::new("user_id", &config);
+        for _ in 0..1000 {
+            let num = rng.random();
+            assert_eq!(codec.decode_uuid(codec.encode_uuid(num)), Ok(num));
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "the master key must not be empty")]
+    fn rejects_empty_key() {
+        Config::new(b"");
+    }
+
+    #[test]
+    fn rejects_invalid_lengths() {
+        use crate::ConfigError;
+
+        let config = Config::new(&[7; 32]);
+        for n in 0..=u8::MAX {
+            if !(3..=8).contains(&n) {
+                assert_eq!(
+                    config.clone().zero_pad_length(n).err(),
+                    Some(ConfigError::InvalidZeroPadLength)
+                );
+            }
+            if !(4..=8).contains(&n) {
+                assert_eq!(
+                    config.clone().hmac_length(n).err(),
+                    Some(ConfigError::InvalidMacLength)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_noncanonical_encodings() {
+        let config = Config::new(&[7; 32]);
+        let codec = Codec::new("user", &config);
+        let padded = Codec::new("user", &config.zero_pad_length(8).unwrap());
+        assert_eq!(
+            codec.decode(&padded.encode(1)),
+            Err(Error::InvalidDataLength)
+        );
+        let extra_zero = codec.encode(1).replace("user_", "user_0");
+        assert_eq!(codec.decode(&extra_zero), Err(Error::DecodingFailed));
+        for width in [7, 13] {
+            let encoded = format!("user_{}", base62::encode(1u128 << (8 * width)));
+            assert_eq!(codec.decode(&encoded), Err(Error::InvalidDataLength));
+        }
+    }
+
+    #[test]
+    fn identifiers_are_bound_to_the_key_and_type() {
+        let config = Config::new(&[7; 32]);
+        let users = Codec::new("user", &config);
+        let posts = Codec::new("post", &config);
+        let other = Codec::new("user", &Config::new(&[8; 32]));
+        let id = users.encode(42);
+        let uuid = users.encode_uuid(42);
+        assert_eq!(
+            posts.decode(&id.replace("user_", "post_")),
+            Err(Error::IncorrectMAC)
+        );
+        assert_eq!(other.decode(&id), Err(Error::IncorrectMAC));
+        assert_eq!(posts.decode_uuid(uuid), Err(Error::IncorrectMAC));
+        assert_eq!(other.decode_uuid(uuid), Err(Error::IncorrectMAC));
     }
 }
