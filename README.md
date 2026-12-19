@@ -1,68 +1,126 @@
 # Cryptid-rs
 
-Cryptid-rs is a library for securely encoding and decoding integers, such as
-database primary keys, into strings and back. The encoded string format is
-inspired by Stripe's APIs.
+Keep integer keys in your database and expose IDs like `user_VTa3YCz2u3C`
+in URLs and JSON. A `Field<User>` and a `Field<Order>` are distinct Rust types.
+Their prefixes also distinguish them when parsing strings.
 
-For example, a user ID of `123` might be encoded into `user_hHLBCl4rZ3u`.
-
-## Benefits
-
-
-* **Type-safe**: Encoded strings carry a prefix, preventing accidental
-  confusion of IDs of different types.
-* **Short**: Compared to UUIDs, cryptid strings are short by default:
-  11 characters plus a type prefix.
-* **Works with integer database keys**: If you use integers as your database
-  primary keys but don't want to expose them directly in your API, this
-  library is suitable.
-* **Unguessable**: The cryptids are encrypted, making them not only obfuscated
-  but also unguessable.
-* **Serde and Diesel support**: Define generic types that work directly with
-  Serde and Diesel to transparently encode and decode identifiers as they go
-  in and out of your API or database layer.
-
-Some of these benefits may also be disadvantages depending on your needs.
-Consider carefully if this library is the right choice for you compared to
-other solutions, such as using UUIDs as your database keys.
-
-## Example
-
-Use the generic `Field` type to define a type for each kind of object you are
-exposing in your public APIs. The `Field` type supports automatic encoding and
-decoding with Diesel and Serde.
-
-```rust
-use cryptid_rs_rs;
-use serde::{Serialize, Deserialize};
-use serde_json;
-
-// Define the ExampleId cryptid field type.  The type marker defines the string prefix.
-#[derive(Debug)]
-pub struct ExampleIdMarker;
-impl cryptid_rs::TypeMarker for ExampleIdMarker {
-    fn name() -> &'static str { "example" }
-}
-
-type ExampleId = cryptid_rs::Field<ExampleIdMarker>;
-
-// The field can then be used in structs, and works automatically with Serde and Diesel.
-#[derive(serde::Serialize)]
-struct Example {
-    pub id: ExampleId,
-}
-
-cryptid_rs::Config::set_global(cryptid_rs::Config::new(b"your-secure-key"));
-let obj = Example {id: ExampleId::new(12345)};
-let obj_str = serde_json::to_string(&obj).unwrap();
-assert_eq!(obj_str, "{\"id\":\"example_VgwPy6rwatl\"}");
+```toml
+[dependencies]
+cryptid-rs = "1"
+serde_json = "1"
 ```
 
-## What's the encryption?
+## Typed IDs
 
-The encryption uses [format-preserving encryption (FPE)](https://en.wikipedia.org/wiki/Format-preserving_encryption)
-with AES (FF1 with AES256) and HMAC (SHA256) for integrity checks.
+Choose a unique, stable, URL-safe prefix for each object type. Set the global
+configuration once at startup, before formatting or serializing IDs.
 
-The HMAC is truncated to 4 bytes by default, which is large enough to make
-guessing impractical through a rate-limited API but still keeps the strings
-relatively short. For high-security applications, consider using a longer HMAC.
+```rust
+use cryptid_rs::{Config, Field, TypeMarker};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct User;
+
+impl TypeMarker for User {
+    fn name() -> &'static str { "user" }
+}
+
+type UserId = Field<User>;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let key = [7; 32]; // Example only. Load a persistent random key in production.
+    Config::set_global(Config::new(&key))?;
+
+    let id = UserId::from(123);
+    let json = serde_json::to_string(&id)?;
+    assert_eq!(json, r#""user_VTa3YCz2u3C""#);
+    assert_eq!(serde_json::from_str::<UserId>(&json)?, id);
+    assert_eq!(id.to_string().parse::<UserId>()?, id);
+    assert_eq!(u64::from(id), 123);
+    Ok(())
+}
+```
+
+For explicit key management, create a `Codec` directly. This also works when
+different tenants need different keys. Thread-local overrides are useful in
+tests, but async tasks can share or move between threads.
+
+```rust
+use cryptid_rs::{Codec, Config};
+
+let users = Codec::new("user", &Config::new(&[7; 32])); // Example key only.
+assert_eq!(users.decode("user_VTa3YCz2u3C"), Ok(123));
+assert_eq!(users.decode_uuid(users.encode_uuid(123)), Ok(123));
+```
+
+## Optional features
+
+The default build includes Serde and UUID support. With `features = ["derive"]`,
+the macro generates the marker and implements conversions, parsing, display
+and Serde for a newtype.
+
+```rust,ignore
+use cryptid_rs::{CryptidField, Field};
+
+#[derive(CryptidField, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cryptid(prefix = "user")]
+struct UserId(Field<UserIdMarker>);
+```
+
+| Feature | Adds |
+| --- | --- |
+| `diesel` | PostgreSQL `BIGINT` support for `Field<T>` via Diesel |
+| `sqlx` | PostgreSQL `BIGINT` support for `Field<T>` and derived IDs via SQLx 0.8. The application chooses its runtime and TLS features. |
+| `utoipa` | OpenAPI string schemas for derived IDs. Enables `derive`. |
+
+PostgreSQL stores the raw integer. The adapters preserve its bits, so values
+above `i64::MAX` appear as negative `BIGINT`s.
+
+## Web handlers
+
+For a route like `/users/{id}`, Serde handles path parameters without any
+extra Cryptid features. Initialize the global configuration before serving requests.
+
+- In [Axum](https://docs.rs/axum/latest/axum/extract/struct.Path.html), import
+  `axum::extract::Path` and use `Path(id): Path<UserId>` as the handler parameter.
+- In [Actix Web](https://docs.rs/actix-web/latest/actix_web/web/struct.Path.html),
+  take `id: web::Path<UserId>` and call `id.into_inner()` to get the typed ID.
+
+## Keys and security
+
+- Generate 32 random bytes once, store them in a secret manager and use the
+  same bytes on every instance. Keep a recoverable backup. Losing the key
+  makes existing IDs unreadable. A leaked key lets others read and issue IDs.
+- The same key, type, settings and number always produce the same ID. Repeated
+  IDs are recognizable. By default the suffix is 11 characters through
+  `u32::MAX` and grows with larger integers. Use `zero_pad_length(8)` to
+  keep the integer width fixed.
+- Each type gets separate encryption and authentication keys via
+  [HKDF-SHA256](https://www.rfc-editor.org/rfc/rfc5869#section-3.2).
+  Cryptid encrypts the integer with binary FF1 using AES-256, then checks a
+  truncated HMAC-SHA256 over the ciphertext before decrypting.
+- The compact default keeps a 4-byte tag for compatibility. Short tags need
+  [limits on failed verifications](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-224.ipd.pdf#page=16).
+  Prefer `hmac_length(8)` for new deployments when space permits. It uses
+  an 8-byte integer and an 8-byte tag, as does the UUID representation.
+- Keep [one tag length per authentication key](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-224.ipd.pdf#page=16).
+  Strings and UUIDs share that key for a given master key and prefix. If you
+  expose both, use `hmac_length(8)` or give each format its own prefix.
+- [Check authorization](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/)
+  for every object. Anyone who sees a valid ID can reuse it.
+
+Changing keys, prefixes or settings can change public IDs. For a planned
+rotation, issue new IDs under a new prefix and use separate codecs for the
+two versions while migrating links. Retire the old codec when the migration
+is complete.
+
+## Upgrading from 0.2
+
+Default string and UUID encodings are unchanged. Enable `diesel` explicitly
+if needed and handle the result of `Config::set_global`. Repeated calls return
+`ConfigError::AlreadyConfigured`. Derived IDs support `text.parse::<UserId>()`.
+
+Review custom formats before upgrading. Minimum integer widths are now 3–8
+bytes and tags are 4–8 bytes. An 8-byte tag always selects an 8-byte integer.
+Reissue IDs with a shorter legacy width under that setting, or with settings
+outside these ranges, using the original database keys.
