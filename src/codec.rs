@@ -315,7 +315,7 @@ mod tests {
 
     #[test]
     fn roundtrips_at_every_width() {
-        use rand::{rngs::SmallRng, SeedableRng};
+        use rand::{SeedableRng, rngs::SmallRng};
 
         let mut rng = SmallRng::seed_from_u64(42);
         let config = Config::new(&[7; 32]);

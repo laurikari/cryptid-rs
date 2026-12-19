@@ -43,8 +43,8 @@ impl<T: TypeMarker> schemars::JsonSchema for Field<T> {
 
 #[cfg(feature = "utoipa")]
 use utoipa::openapi::{
-    schema::{ObjectBuilder, Schema, Type},
     RefOr,
+    schema::{ObjectBuilder, Schema, Type},
 };
 
 #[cfg(feature = "utoipa")]

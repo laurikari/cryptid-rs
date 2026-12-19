@@ -18,7 +18,7 @@ use diesel::serialize::{self, Output, ToSql};
 use diesel::sql_types::BigInt;
 
 #[cfg(feature = "sqlx")]
-use sqlx::{postgres::PgTypeInfo, Postgres, Type};
+use sqlx::{Postgres, Type, postgres::PgTypeInfo};
 
 use crate::{Codec, Config, Error};
 

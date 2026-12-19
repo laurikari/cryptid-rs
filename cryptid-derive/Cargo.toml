@@ -2,7 +2,8 @@
 name = "cryptid-derive"
 version = "0.2.0"
 authors = ["Ville Laurikari <ville@laurikari.net>"]
-edition = "2021"
+edition = "2024"
+rust-version = "1.85"
 description = "Procedural macros for cryptid-rs"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/laurikari/cryptid-rs"
