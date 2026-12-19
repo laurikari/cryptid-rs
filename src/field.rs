@@ -223,9 +223,6 @@ impl<'q, T: TypeMarker> sqlx::Encode<'q, Postgres> for Field<T> {
 impl<'r, T: TypeMarker> sqlx::Decode<'r, Postgres> for Field<T> {
     fn decode(value: sqlx::postgres::PgValueRef<'r>) -> Result<Self, sqlx::error::BoxDynError> {
         let id = <i64 as sqlx::Decode<Postgres>>::decode(value)?;
-        Ok(Field {
-            id: id as u64,
-            _marker: std::marker::PhantomData,
-        })
+        Ok(Field::from(id as u64))
     }
 }

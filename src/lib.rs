@@ -76,6 +76,17 @@ pub use codec::{Codec, Error};
 pub use config::{Config, ConfigError};
 pub use field::{Field, TypeMarker};
 
-// Re-export derive macro when feature is enabled
 #[cfg(feature = "derive")]
 pub use cryptid_derive::CryptidField;
+
+// Paths for generated code without requiring direct dependencies in the caller.
+#[cfg(feature = "derive")]
+#[doc(hidden)]
+pub mod __private {
+    pub use serde;
+    #[cfg(feature = "sqlx")]
+    pub use sqlx;
+    #[cfg(feature = "utoipa")]
+    pub use utoipa;
+    pub use uuid;
+}

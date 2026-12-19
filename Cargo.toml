@@ -26,6 +26,7 @@ hmac = "^0.12.1"
 serde = { version = "^1.0.228", features = ["derive"] }
 sha2 = "^0.10.9"
 sqlx = { version = "0.8", default-features = false, features = ["postgres"], optional = true }
+utoipa = { version = "5", optional = true }
 uuid = "^1.18.1"
 
 # Optional derive macro support
@@ -34,6 +35,6 @@ cryptid-derive = { version = "0.2.0", path = "cryptid-derive", optional = true }
 [features]
 default = []
 diesel = ["dep:diesel"]
-sqlx = ["dep:sqlx"]
-derive = ["cryptid-derive"]
-utoipa = ["derive", "cryptid-derive/utoipa"]
+sqlx = ["dep:sqlx", "cryptid-derive?/sqlx"]
+derive = ["dep:cryptid-derive"]
+utoipa = ["derive", "dep:utoipa", "cryptid-derive/utoipa"]
