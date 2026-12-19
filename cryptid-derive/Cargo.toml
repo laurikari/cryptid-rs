@@ -5,6 +5,7 @@ authors = ["Ville Laurikari <ville@laurikari.net>"]
 edition = "2021"
 description = "Procedural macros for cryptid-rs"
 license = "MIT OR Apache-2.0"
+repository = "https://github.com/laurikari/cryptid-rs"
 
 [lib]
 proc-macro = true
