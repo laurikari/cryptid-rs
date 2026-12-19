@@ -1,168 +1,76 @@
 use proc_macro::TokenStream;
-use proc_macro2::Span;
-use quote::quote;
-use syn::{parse_macro_input, Attribute, DeriveInput, Ident, LitStr, Meta};
+use quote::{format_ident, quote};
+use syn::{parse_macro_input, Data, DeriveInput, Error, Fields, LitStr, Result};
 
-fn humanize_struct_name(name: &str) -> String {
-    let base = name.strip_suffix("Id").unwrap_or(name);
-    let mut result = String::with_capacity(base.len());
-    for (idx, ch) in base.chars().enumerate() {
-        if ch.is_uppercase() && idx != 0 {
-            result.push(' ');
-        }
-        result.push(ch.to_ascii_lowercase());
-    }
-    result
-}
-
-fn title_case(input: &str) -> String {
-    let mut chars = input.chars();
-    match chars.next() {
-        None => String::new(),
-        Some(first) => {
-            let mut result = String::new();
-            result.push(first.to_ascii_uppercase());
-            result.extend(chars);
-            result
-        }
-    }
-}
-
+/// Derive an ID wrapper and its type marker for a single-field tuple struct.
+///
+/// ```ignore
+/// #[derive(cryptid_rs::CryptidField)]
+/// #[cryptid(prefix = "user")]
+/// struct UserId(cryptid_rs::Field<UserIdMarker>);
+/// ```
 #[proc_macro_derive(CryptidField, attributes(cryptid))]
 pub fn derive_cryptid_field(input: TokenStream) -> TokenStream {
-    let input = parse_macro_input!(input as DeriveInput);
-    let struct_name = &input.ident;
-    
-    // Extract prefix from #[cryptid(prefix = "user")]
-    let prefix = extract_prefix(&input.attrs)
-        .expect("CryptidField requires #[cryptid(prefix = \"...\")]");
-    
-    let marker_name = Ident::new(&format!("{}Marker", struct_name), Span::call_site());
-    let resource_name = humanize_struct_name(&struct_name.to_string());
-    let description = LitStr::new(
-        &format!(
-            "{} identifier.",
-            title_case(&resource_name)
-        ),
-        Span::call_site(),
-    );
-    let pattern = LitStr::new(
-        &format!(r#"^{}_[0-9A-Za-z]+$"#, prefix),
-        Span::call_site(),
-    );
-    let example = LitStr::new(
-        &format!("{}_1a2b3c4d5e", prefix),
-        Span::call_site(),
-    );
-    
-    let schema_impl = if cfg!(feature = "utoipa") {
-        quote! {
-            impl ::utoipa::PartialSchema for #struct_name {
-                fn schema() -> ::utoipa::openapi::RefOr<::utoipa::openapi::schema::Schema> {
-                    ::utoipa::openapi::schema::ObjectBuilder::new()
-                        .schema_type(::utoipa::openapi::schema::Type::String)
-                        .title(Some(stringify!(#struct_name)))
-                        .description(Some(#description))
-                        .pattern(Some(#pattern))
-                        .example(Some(::serde_json::Value::String(#example.to_owned())))
-                        .build()
-                        .into()
-                }
+    expand(parse_macro_input!(input as DeriveInput))
+        .unwrap_or_else(Error::into_compile_error)
+        .into()
+}
+
+fn prefix(input: &DeriveInput) -> Result<String> {
+    let mut prefix = None;
+    for attr in input.attrs.iter().filter(|a| a.path().is_ident("cryptid")) {
+        attr.parse_nested_meta(|meta| {
+            if !meta.path.is_ident("prefix") {
+                return Err(meta.error("expected `prefix`"));
             }
-
-            impl ::utoipa::ToSchema for #struct_name {
-                fn name() -> std::borrow::Cow<'static, str> {
-                    std::borrow::Cow::Borrowed(stringify!(#struct_name))
-                }
+            if prefix.is_some() {
+                return Err(meta.error("duplicate prefix"));
             }
-        }
-    } else {
-        quote! {}
-    };
-
-    let expanded = quote! {
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-        pub struct #marker_name;
-
-        impl cryptid_rs::TypeMarker for #marker_name {
-            fn name() -> &'static str {
-                #prefix
-            }
-        }
-
-        impl #struct_name {
-            pub fn from(id: u64) -> Self {
-                Self(cryptid_rs::Field::from(id))
-            }
-
-            pub fn from_str(encoded: &str) -> Result<Self, cryptid_rs::Error> {
-                Ok(Self(encoded.parse()?))
-            }
-
-            pub fn encode_uuid(self) -> uuid::Uuid {
-                self.0.encode_uuid()
-            }
-
-            pub fn decode_uuid(uuid: uuid::Uuid) -> Result<Self, cryptid_rs::Error> {
-                Ok(Self(cryptid_rs::Field::decode_uuid(uuid)?))
-            }
-        }
-
-        impl From<#struct_name> for u64 {
-            fn from(field: #struct_name) -> Self {
-                field.0.into()
-            }
-        }
-
-        impl From<#struct_name> for i64 {
-            fn from(field: #struct_name) -> Self {
-                let u64_val: u64 = field.0.into();
-                u64_val as i64
-            }
-        }
-
-        impl std::fmt::Display for #struct_name {
-            fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-                self.0.fmt(f)
-            }
-        }
-
-        impl std::ops::Deref for #struct_name {
-            type Target = cryptid_rs::Field<#marker_name>;
-            fn deref(&self) -> &Self::Target { &self.0 }
-        }
-
-        impl std::ops::DerefMut for #struct_name {
-            fn deref_mut(&mut self) -> &mut Self::Target { &mut self.0 }
-        }
-
-        // Delegate serde traits to the inner Field<T>
-        impl serde::Serialize for #struct_name {
-            fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-            where S: serde::Serializer,
+            let literal: LitStr = meta.value()?.parse()?;
+            let value = literal.value();
+            if value.is_empty()
+                || !value
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "-._~".contains(c))
             {
-                self.0.serialize(serializer)
+                return Err(Error::new(
+                    literal.span(),
+                    "expected a nonempty URL-safe prefix (A-Z, a-z, 0-9, -, ., _, ~)",
+                ));
             }
-        }
+            prefix = Some(value);
+            Ok(())
+        })?;
+    }
+    prefix.ok_or_else(|| Error::new_spanned(&input.ident, r#"expected #[cryptid(prefix = "…")]"#))
+}
 
-        impl<'de> serde::Deserialize<'de> for #struct_name {
-            fn deserialize<D>(deserializer: D) -> Result<#struct_name, D::Error>
-            where D: serde::Deserializer<'de>,
-            {
-                Ok(Self(cryptid_rs::Field::deserialize(deserializer)?))
-            }
-        }
+fn expand(input: DeriveInput) -> Result<proc_macro2::TokenStream> {
+    let name = &input.ident;
+    let visibility = &input.vis;
+    let marker = format_ident!("{}Marker", name);
+    let is_newtype = matches!(&input.data, Data::Struct(s)
+        if matches!(&s.fields, Fields::Unnamed(fields) if fields.unnamed.len() == 1));
+    if !is_newtype || !input.generics.params.is_empty() {
+        return Err(Error::new_spanned(
+            name,
+            format!(
+                "expected a tuple struct such as `struct {name}(cryptid_rs::Field<{marker}>);`"
+            ),
+        ));
+    }
+    let prefix = prefix(&input)?;
 
-        // Delegate SQLx traits to the inner Field<T>
-        #[cfg(feature = "sqlx")]
-        impl sqlx::Type<sqlx::Postgres> for #struct_name {
+    let sqlx_impl = cfg!(feature = "sqlx").then(|| quote! {
+        use ::cryptid_rs::__private::sqlx;
+
+        impl sqlx::Type<sqlx::Postgres> for #name {
             fn type_info() -> sqlx::postgres::PgTypeInfo {
-                <cryptid_rs::Field<#marker_name> as sqlx::Type<sqlx::Postgres>>::type_info()
+                <::cryptid_rs::Field<#marker> as sqlx::Type<sqlx::Postgres>>::type_info()
             }
         }
 
-        #[cfg(feature = "sqlx")]
-        impl<'q> sqlx::Encode<'q, sqlx::Postgres> for #struct_name {
+        impl<'q> sqlx::Encode<'q, sqlx::Postgres> for #name {
             fn encode_by_ref(
                 &self,
                 buf: &mut sqlx::postgres::PgArgumentBuffer,
@@ -171,40 +79,132 @@ pub fn derive_cryptid_field(input: TokenStream) -> TokenStream {
             }
         }
 
-        #[cfg(feature = "sqlx")]
-        impl<'r> sqlx::Decode<'r, sqlx::Postgres> for #struct_name {
+        impl<'r> sqlx::Decode<'r, sqlx::Postgres> for #name {
             fn decode(value: sqlx::postgres::PgValueRef<'r>) -> Result<Self, sqlx::error::BoxDynError> {
-                Ok(Self(cryptid_rs::Field::decode(value)?))
+                ::cryptid_rs::Field::decode(value).map(Self)
             }
         }
+    });
 
-        // Add From<i64> for SQLx compile-time checking
-        impl From<i64> for #struct_name {
-            fn from(id: i64) -> Self {
-                Self(cryptid_rs::Field::from(id as u64))
-            }
-        }
+    let schema_impl = cfg!(feature = "utoipa").then(|| {
+        let pattern = format!(r"^{}_[0-9A-Za-z]+$", prefix.replace('.', r"\."));
+        let example = format!("{prefix}_1a2b3c4d5ef");
+        let description = description(&name.to_string());
+        quote! {
+            use ::cryptid_rs::__private::utoipa;
 
-        #schema_impl
-    };
-
-    TokenStream::from(expanded)
-}
-
-fn extract_prefix(attrs: &[Attribute]) -> Option<String> {
-    for attr in attrs {
-        if attr.path().is_ident("cryptid") {
-            if let Meta::List(list) = &attr.meta {
-                // Simple parsing - look for prefix = "value"
-                let tokens = list.tokens.to_string();
-                if let Some(start) = tokens.find("prefix = \"") {
-                    let start = start + 10; // length of 'prefix = "'
-                    if let Some(end) = tokens[start..].find('"') {
-                        return Some(tokens[start..start + end].to_string());
-                    }
+            impl utoipa::PartialSchema for #name {
+                fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+                    utoipa::openapi::schema::ObjectBuilder::new()
+                        .schema_type(utoipa::openapi::schema::Type::String)
+                        .title(Some(stringify!(#name)))
+                        .description(Some(#description))
+                        .pattern(Some(#pattern))
+                        .examples([#example])
+                        .build()
+                        .into()
                 }
             }
+
+            impl utoipa::ToSchema for #name {}
+        }
+    });
+
+    Ok(quote! {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        #visibility struct #marker;
+
+        // Scope imports to one expansion, even when a module defines several IDs.
+        const _: () = {
+            use ::core::result::Result;
+            use ::cryptid_rs::__private::{serde, uuid};
+
+            impl ::cryptid_rs::TypeMarker for #marker {
+                fn name() -> &'static str { #prefix }
+            }
+
+            impl #name {
+                // Keep untyped integer literals unambiguous alongside From<i64>.
+                pub fn from(id: u64) -> Self {
+                    id.into()
+                }
+
+                pub fn encode_uuid(self) -> uuid::Uuid {
+                    self.0.encode_uuid()
+                }
+
+                pub fn decode_uuid(uuid: uuid::Uuid) -> Result<Self, ::cryptid_rs::Error> {
+                    ::cryptid_rs::Field::decode_uuid(uuid).map(Self)
+                }
+            }
+
+            impl ::core::str::FromStr for #name {
+                type Err = ::cryptid_rs::Error;
+                fn from_str(encoded: &str) -> Result<Self, Self::Err> {
+                    encoded.parse().map(Self)
+                }
+            }
+
+            impl From<u64> for #name {
+                fn from(id: u64) -> Self { Self(::cryptid_rs::Field::from(id)) }
+            }
+
+            impl From<#name> for u64 {
+                fn from(field: #name) -> Self { field.0.into() }
+            }
+
+            // Preserve the BIGINT conversions used by sqlx::query_as!.
+            impl From<i64> for #name {
+                fn from(id: i64) -> Self { Self::from(id as u64) }
+            }
+
+            impl From<#name> for i64 {
+                fn from(field: #name) -> Self { u64::from(field) as i64 }
+            }
+
+            impl ::core::fmt::Display for #name {
+                fn fmt(&self, f: &mut ::core::fmt::Formatter) -> ::core::fmt::Result {
+                    ::core::fmt::Display::fmt(&self.0, f)
+                }
+            }
+
+            impl ::core::ops::Deref for #name {
+                type Target = ::cryptid_rs::Field<#marker>;
+                fn deref(&self) -> &Self::Target { &self.0 }
+            }
+
+            impl ::core::ops::DerefMut for #name {
+                fn deref_mut(&mut self) -> &mut Self::Target { &mut self.0 }
+            }
+
+            impl serde::Serialize for #name {
+                fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                    self.0.serialize(serializer)
+                }
+            }
+
+            impl<'de> serde::Deserialize<'de> for #name {
+                fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                    ::cryptid_rs::Field::deserialize(deserializer).map(Self)
+                }
+            }
+
+            #sqlx_impl
+            #schema_impl
+        };
+    })
+}
+
+fn description(name: &str) -> String {
+    let mut result = String::new();
+    for (idx, ch) in name.strip_suffix("Id").unwrap_or(name).chars().enumerate() {
+        if idx != 0 && ch.is_uppercase() {
+            result.push(' ');
+            result.push(ch.to_ascii_lowercase());
+        } else {
+            result.push(ch);
         }
     }
-    None
+    result.push_str(" identifier.");
+    result
 }
