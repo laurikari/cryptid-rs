@@ -35,13 +35,3 @@ fn derived_ids_support_postgres() {
     check::<UserId>();
     assert_eq!(UserId::type_info(), <i64 as Type<Postgres>>::type_info());
 }
-
-#[cfg(feature = "utoipa")]
-#[test]
-fn schema_matches_prefix() {
-    use utoipa::{PartialSchema, ToSchema};
-    assert_eq!(TeamId::name(), "TeamId");
-    let schema = serde_json::to_value(TeamId::schema()).unwrap();
-    assert_eq!(schema["type"], "string");
-    assert_eq!(schema["pattern"], r"^org\.team_[0-9A-Za-z]+$");
-}

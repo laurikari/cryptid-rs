@@ -5,6 +5,8 @@ mod config;
 mod field;
 #[cfg(feature = "postgres-types")]
 mod postgres;
+#[cfg(any(feature = "schemars", feature = "utoipa"))]
+mod schema;
 
 pub use codec::{Codec, Error};
 pub use config::{Config, ConfigError};
@@ -19,12 +21,14 @@ pub use cryptid_derive::CryptidField;
 pub mod __private {
     #[cfg(feature = "diesel")]
     pub use diesel;
+    #[cfg(feature = "schemars")]
+    pub use schemars;
     pub use serde;
     #[cfg(feature = "sqlx")]
     pub use sqlx;
-    #[cfg(feature = "utoipa")]
-    pub use utoipa;
     pub use uuid;
     #[cfg(feature = "postgres-types")]
     pub use {crate::postgres::PgError, bytes, postgres_types};
+    #[cfg(feature = "utoipa")]
+    pub use {crate::schema::openapi_schema, utoipa};
 }

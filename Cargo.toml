@@ -28,6 +28,7 @@ fpe = "^0.6.1"
 hkdf = "^0.12.4"
 hmac = "^0.12.1"
 postgres-types = { version = "0.2", optional = true }
+schemars = { version = "1", default-features = false, optional = true }
 serde = "^1.0.228"
 sha2 = "^0.10.9"
 sqlx = { version = "0.8", default-features = false, features = ["postgres"], optional = true }
@@ -41,6 +42,7 @@ cryptid-derive = { version = "0.2.0", path = "cryptid-derive", optional = true }
 default = []
 diesel = ["dep:diesel", "cryptid-derive?/diesel"]
 postgres-types = ["dep:postgres-types", "dep:bytes", "cryptid-derive?/postgres-types"]
+schemars = ["dep:schemars", "cryptid-derive?/schemars"]
 sqlx = ["dep:sqlx", "cryptid-derive?/sqlx"]
 derive = ["dep:cryptid-derive"]
 utoipa = ["derive", "dep:utoipa", "cryptid-derive/utoipa"]
