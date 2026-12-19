@@ -69,10 +69,11 @@ struct UserId(Field<UserIdMarker>);
 
 | Feature | Adds |
 | --- | --- |
-| `diesel` | PostgreSQL `BIGINT` support for `Field<T>` via Diesel |
+| `diesel` | PostgreSQL `BIGINT` support for `Field<T>` and derived IDs via Diesel 2 |
 | `sqlx` | PostgreSQL `BIGINT` support for `Field<T>` and derived IDs via SQLx 0.8. The application chooses its runtime and TLS features. |
 | `utoipa` | OpenAPI string schemas for derived IDs. Enables `derive`. |
 
+For Diesel, derive `Debug` on your ID wrapper as shown above.
 PostgreSQL stores the raw integer. The adapters preserve its bits, so values
 above `i64::MAX` appear as negative `BIGINT`s.
 

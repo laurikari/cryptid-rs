@@ -6,7 +6,7 @@ use cryptid_rs::{Config, CryptidField, Field};
 #[cryptid(prefix = "user")]
 struct UserId(Field<UserIdMarker>);
 
-#[derive(CryptidField)]
+#[derive(CryptidField, Debug)]
 #[cryptid(prefix = r"org.team")]
 struct TeamId(Field<TeamIdMarker>);
 

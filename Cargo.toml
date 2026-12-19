@@ -37,7 +37,7 @@ cryptid-derive = { version = "0.2.0", path = "cryptid-derive", optional = true }
 
 [features]
 default = []
-diesel = ["dep:diesel"]
+diesel = ["dep:diesel", "cryptid-derive?/diesel"]
 sqlx = ["dep:sqlx", "cryptid-derive?/sqlx"]
 derive = ["dep:cryptid-derive"]
 utoipa = ["derive", "dep:utoipa", "cryptid-derive/utoipa"]
