@@ -35,7 +35,7 @@ uuid = "^1.18.1"
 cryptid-derive = { version = "0.2.0", path = "cryptid-derive", optional = true }
 
 [features]
-default = ["diesel"]
+default = []
 diesel = ["dep:diesel"]
 sqlx = ["dep:sqlx"]
 derive = ["cryptid-derive"]
