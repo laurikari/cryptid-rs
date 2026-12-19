@@ -2,7 +2,7 @@ use std::fmt;
 
 use aes::Aes256;
 use fpe::ff1::{BinaryNumeralString, FF1};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 use uuid::Uuid;
 
