@@ -1,4 +1,7 @@
-use std::sync::OnceLock;
+use std::{fmt, sync::OnceLock};
+
+use hkdf::Hkdf;
+use sha2::Sha256;
 
 use crate::field::clear_codec_cache;
 
@@ -9,59 +12,75 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
-/// Configuring the cryptid library.
+/// Master key material and encoding settings for a [`Codec`](crate::Codec).
 #[derive(Clone)]
 pub struct Config {
     pub(crate) hmac_length: u8,
-    pub(crate) key: Vec<u8>,
+    pub(crate) hkdf: Hkdf<Sha256>,
     pub(crate) zero_pad_length: u8,
 }
 
-#[derive(Debug)]
+/// An invalid encoding setting or a repeated call to [`Config::set_global`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ConfigError {
     AlreadyConfigured,
     InvalidMacLength,
-    InvalidVersion,
     InvalidZeroPadLength,
 }
 
+impl fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::AlreadyConfigured => "global configuration is already set",
+            Self::InvalidMacLength => "HMAC length must be 4 to 8 bytes",
+            Self::InvalidZeroPadLength => "minimum integer width must be 3 to 8 bytes",
+        })
+    }
+}
+
+impl std::error::Error for ConfigError {}
+
 impl Config {
-    /// Creates a new configuration with the given master `key` and other settings in
-    /// default values.
-    /// - `mac_length` defaults to 4, which is large enough to make guessing impractical
-    ///   but still keeps the strings relatively short. High security applications may want
-    ///   to use a higher value.
-    /// - `zero_pad_length` defaults to 4, which is large enough for most applications
-    ///   to never see encoded strings increase in size, while still keeping the strings
-    ///   relatively short.
+    /// Uses a four-byte minimum integer width and a four-byte HMAC for strings.
+    ///
+    /// Supply 32 random bytes from a secret store. Keep the key stable across
+    /// processes and restarts. HKDF does not turn a password into a strong key.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the key is empty.
     pub fn new(key: &[u8]) -> Self {
+        assert!(!key.is_empty(), "the master key must not be empty");
         Config {
             hmac_length: 4,
-            key: key.to_vec(),
+            hkdf: Hkdf::new(None, key),
             zero_pad_length: 4,
         }
     }
 
-    /// Sets the number of bytes in the HMAC.
-    /// The value must be between 0 and 8.
-    pub fn hmac_length(mut self, hmac_length: u8) -> Result<Self, ConfigError> {
-        if hmac_length > 8 {
-            Err(ConfigError::InvalidMacLength)
-        } else {
-            self.hmac_length = hmac_length;
-            Ok(self)
+    /// Sets the truncated HMAC length for strings, in bytes (4 to 8).
+    ///
+    /// Eight bytes selects the full-width format for every ID, regardless of
+    /// the minimum integer width. UUIDs always use this format.
+    pub fn hmac_length(mut self, bytes: u8) -> Result<Self, ConfigError> {
+        if !(4..=8).contains(&bytes) {
+            return Err(ConfigError::InvalidMacLength);
         }
+        self.hmac_length = bytes;
+        Ok(self)
     }
 
-    /// Sets the number of bytes to zero-pad numbers before encoding.
-    /// The value must be between 0 and 8.
-    pub fn zero_pad_length(mut self, zero_pad_length: u8) -> Result<Self, ConfigError> {
-        if zero_pad_length > 8 {
-            Err(ConfigError::InvalidZeroPadLength)
-        } else {
-            self.zero_pad_length = zero_pad_length;
-            Ok(self)
+    /// Sets the minimum integer width for strings, in bytes (3 to 8).
+    ///
+    /// Binary FF1 requires at least 20 bits, so even zero needs three bytes.
+    /// Use eight to keep the encrypted integer width independent of its value.
+    pub fn zero_pad_length(mut self, bytes: u8) -> Result<Self, ConfigError> {
+        if !(3..=8).contains(&bytes) {
+            return Err(ConfigError::InvalidZeroPadLength);
         }
+        self.zero_pad_length = bytes;
+        Ok(self)
     }
 
     /// Initializes the global configuration for [`Field`](crate::Field) once at startup.
