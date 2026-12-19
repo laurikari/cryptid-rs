@@ -42,7 +42,7 @@ fn openapi() {
 #[cfg(feature = "schemars")]
 #[test]
 fn json_schema() {
-    use schemars::{schema_for, JsonSchema};
+    use schemars::{JsonSchema, schema_for};
     assert_ne!(Field::<Team>::schema_id(), Field::<Group>::schema_id());
     check_schema(schema_for!(Field<Team>).into());
     #[cfg(feature = "derive")]

@@ -4,6 +4,9 @@ Keep integer keys in your database and expose IDs like `user_VTa3YCz2u3C`
 in URLs and JSON. A `Field<User>` and a `Field<Order>` are distinct Rust types.
 Their prefixes also distinguish them when parsing strings.
 
+Cryptid 1.0 requires Rust 1.85 or newer. Both crates use the 2024 edition.
+Applications can keep their existing edition.
+
 ```toml
 [dependencies]
 cryptid-rs = "1"
@@ -123,6 +126,11 @@ two versions while migrating links. Retire the old codec when the migration
 is complete.
 
 ## Upgrading from 0.2
+
+If a Rust 2021 application on Rust 1.85 resolves dependencies that require a
+newer compiler, set [`resolver.incompatible-rust-versions = "fallback"`](https://doc.rust-lang.org/cargo/reference/config.html#resolverincompatible-rust-versions)
+in the application's `.cargo/config.toml` before updating its lockfile.
+Rust 2024 workspaces use this setting by default.
 
 Default string and UUID encodings are unchanged. Enable `diesel` explicitly
 if needed and handle the result of `Config::set_global`. Repeated calls return

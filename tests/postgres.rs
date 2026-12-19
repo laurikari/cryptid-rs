@@ -7,9 +7,11 @@ use postgres_types::{FromSql, IsNull, ToSql, Type};
 fn check_bigint<T: From<u64> + Into<u64> + ToSql + for<'a> FromSql<'a>>() {
     assert!(<T as FromSql>::accepts(&Type::INT8));
     assert!(!<T as FromSql>::accepts(&Type::INT4));
-    assert!(T::from(1)
-        .to_sql_checked(&Type::INT4, &mut BytesMut::new())
-        .is_err());
+    assert!(
+        T::from(1)
+            .to_sql_checked(&Type::INT4, &mut BytesMut::new())
+            .is_err()
+    );
     for raw in [0, 123, i64::MAX as u64, 1 << 63, u64::MAX] {
         let mut bytes = BytesMut::new();
         let null = T::from(raw)
