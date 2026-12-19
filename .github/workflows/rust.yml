@@ -13,7 +13,7 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo test
       - run: cargo test --features derive --test derive
-      - run: cargo test --features postgres-types --test postgres
+      - run: cargo test --features schemars,postgres-types --test schema --test postgres
       - run: cargo test --workspace --all-features
       - name: Check optional README example
         run: cargo test --all-features --doc -- --ignored

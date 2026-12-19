@@ -67,18 +67,22 @@ use cryptid_rs::{CryptidField, Field};
 struct UserId(Field<UserIdMarker>);
 ```
 
-All three PostgreSQL adapters support both `Field<T>` and derived IDs.
+All five integrations below support both `Field<T>` and derived IDs.
 
 | Feature | Adds |
 | --- | --- |
 | `diesel` | PostgreSQL `BIGINT` support via Diesel 2 |
 | `postgres-types` | PostgreSQL `BIGINT` support for `postgres` and `tokio-postgres` |
 | `sqlx` | PostgreSQL `BIGINT` support via SQLx 0.8. The application chooses its runtime and TLS features. |
-| `utoipa` | OpenAPI string schemas for derived IDs. Enables `derive`. |
+| `schemars` | JSON Schema string definitions via Schemars 1 |
+| `utoipa` | OpenAPI string schemas via Utoipa 5. Enables `derive`. |
 
 For Diesel and `postgres-types`, derive `Debug` on your ID wrapper as shown
 above. All three PostgreSQL adapters preserve the raw integer's bits, so
 values above `i64::MAX` appear as negative `BIGINT`s.
+
+Schemas describe the prefix and base62 syntax. Parsing the ID also verifies
+its authentication tag. Generating schemas requires no key.
 
 ## Web handlers
 

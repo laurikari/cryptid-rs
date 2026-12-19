@@ -155,23 +155,34 @@ fn expand(input: DeriveInput) -> Result<proc_macro2::TokenStream> {
         }
     });
 
-    let schema_impl = cfg!(feature = "utoipa").then(|| {
-        let pattern = format!(r"^{}_[0-9A-Za-z]+$", prefix.replace('.', r"\."));
-        let example = format!("{prefix}_1a2b3c4d5ef");
+    let schemars_impl = cfg!(feature = "schemars").then(|| {
+        quote! {
+            use ::cryptid_rs::__private::schemars;
+
+            impl schemars::JsonSchema for #name {
+                fn schema_name() -> ::std::borrow::Cow<'static, str> {
+                    ::std::borrow::Cow::Borrowed(stringify!(#name))
+                }
+
+                fn schema_id() -> ::std::borrow::Cow<'static, str> {
+                    ::std::borrow::Cow::Borrowed(::core::any::type_name::<Self>())
+                }
+
+                fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+                    <::cryptid_rs::Field<#marker> as schemars::JsonSchema>::json_schema(generator)
+                }
+            }
+        }
+    });
+
+    let utoipa_impl = cfg!(feature = "utoipa").then(|| {
         let description = description(&name.to_string());
         quote! {
             use ::cryptid_rs::__private::utoipa;
 
             impl utoipa::PartialSchema for #name {
                 fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
-                    utoipa::openapi::schema::ObjectBuilder::new()
-                        .schema_type(utoipa::openapi::schema::Type::String)
-                        .title(Some(stringify!(#name)))
-                        .description(Some(#description))
-                        .pattern(Some(#pattern))
-                        .examples([#example])
-                        .build()
-                        .into()
+                    ::cryptid_rs::__private::openapi_schema::<#marker>(stringify!(#name), #description)
                 }
             }
 
@@ -261,7 +272,8 @@ fn expand(input: DeriveInput) -> Result<proc_macro2::TokenStream> {
             #diesel_impl
             #sqlx_impl
             #postgres_impl
-            #schema_impl
+            #schemars_impl
+            #utoipa_impl
         };
     })
 }

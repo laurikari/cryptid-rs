@@ -18,5 +18,6 @@ syn = "2"
 [features]
 diesel = []
 postgres-types = []
+schemars = []
 sqlx = []
 utoipa = []
