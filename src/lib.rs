@@ -15,6 +15,8 @@ pub use cryptid_derive::CryptidField;
 #[cfg(feature = "derive")]
 #[doc(hidden)]
 pub mod __private {
+    #[cfg(feature = "diesel")]
+    pub use diesel;
     pub use serde;
     #[cfg(feature = "sqlx")]
     pub use sqlx;

@@ -4,8 +4,10 @@ use syn::{parse_macro_input, Data, DeriveInput, Error, Fields, LitStr, Result};
 
 /// Derive an ID wrapper and its type marker for a single-field tuple struct.
 ///
+/// Diesel requires the wrapper to implement `Debug`.
+///
 /// ```ignore
-/// #[derive(cryptid_rs::CryptidField)]
+/// #[derive(Debug, cryptid_rs::CryptidField)]
 /// #[cryptid(prefix = "user")]
 /// struct UserId(cryptid_rs::Field<UserIdMarker>);
 /// ```
@@ -60,6 +62,47 @@ fn expand(input: DeriveInput) -> Result<proc_macro2::TokenStream> {
         ));
     }
     let prefix = prefix(&input)?;
+
+    let diesel_impl = cfg!(feature = "diesel").then(|| {
+        let field = quote!(::cryptid_rs::Field<#marker>);
+        let types = [quote!(sql_types::BigInt), quote!(sql_types::Nullable<sql_types::BigInt>)];
+        let bindings = types.iter().map(|sql_type| {
+            // Field is Copy even if the user's wrapper isn't. Bind the inner
+            // value to reuse Diesel's expression type for all borrow levels.
+            let wrappers = [quote!(#name), quote!(&#name), quote!(&&#name)];
+            quote! {
+                impl serialize::ToSql<#sql_type, pg::Pg> for #name {
+                    fn to_sql<'b>(&'b self, out: &mut serialize::Output<'b, '_, pg::Pg>) -> serialize::Result {
+                        <#field as serialize::ToSql<#sql_type, pg::Pg>>::to_sql(&self.0, out)
+                    }
+                }
+
+                #(impl expression::AsExpression<#sql_type> for #wrappers {
+                    type Expression = <#field as expression::AsExpression<#sql_type>>::Expression;
+                    fn as_expression(self) -> Self::Expression {
+                        <#field as expression::AsExpression<#sql_type>>::as_expression(self.0)
+                    }
+                })*
+            }
+        });
+        quote! {
+            use ::cryptid_rs::__private::diesel::{deserialize, expression, pg, serialize, sql_types};
+            #(#bindings)*
+
+            impl deserialize::FromSql<sql_types::BigInt, pg::Pg> for #name {
+                fn from_sql(bytes: pg::PgValue<'_>) -> deserialize::Result<Self> {
+                    <#field as deserialize::FromSql<sql_types::BigInt, pg::Pg>>::from_sql(bytes).map(Self)
+                }
+            }
+
+            impl deserialize::Queryable<sql_types::BigInt, pg::Pg> for #name {
+                type Row = <#field as deserialize::Queryable<sql_types::BigInt, pg::Pg>>::Row;
+                fn build(row: Self::Row) -> deserialize::Result<Self> {
+                    <#field as deserialize::Queryable<sql_types::BigInt, pg::Pg>>::build(row).map(Self)
+                }
+            }
+        }
+    });
 
     let sqlx_impl = cfg!(feature = "sqlx").then(|| quote! {
         use ::cryptid_rs::__private::sqlx;
@@ -189,6 +232,7 @@ fn expand(input: DeriveInput) -> Result<proc_macro2::TokenStream> {
                 }
             }
 
+            #diesel_impl
             #sqlx_impl
             #schema_impl
         };
