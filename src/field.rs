@@ -55,38 +55,12 @@ pub trait TypeMarker: std::fmt::Debug {
 
 /// A type-safe object ID backed by a `u64`.
 ///
-/// When serialized with Serde, the number is automatically encrypted and encoded
-/// into a URL safe string.  Deserialization decodes and decrypts the string back
-/// to an integer.  The string has an object type specific prefix defined in
-/// the type marker's `fn name()`.
-///
-/// The `diesel` and `sqlx` features map this type to a PostgreSQL `BIGINT`.
+/// Serde and [`std::fmt::Display`] use a prefixed string. The optional
+/// Diesel and SQLx integrations use the raw PostgreSQL `BIGINT` value.
 ///
 /// Initialize [`Config::set_global`] before formatting or encoding IDs. Without
 /// a global or thread-local configuration, formatting and [`Self::encode_uuid`]
 /// panic, while parsing and Serde operations return an error.
-///
-/// # Examples
-///
-/// ```
-/// #[derive(Clone, Copy, Debug)]
-/// pub struct ExampleIdMarker;
-/// impl cryptid_rs::TypeMarker for ExampleIdMarker {
-///     fn name() -> &'static str { "example" }
-/// }
-///
-/// type ExampleId = cryptid_rs::Field<ExampleIdMarker>;
-///
-/// #[derive(serde::Serialize)]
-/// struct Example {
-///     pub id: ExampleId,
-/// }
-///
-/// cryptid_rs::Config::set_global(cryptid_rs::Config::new(b"your-secure-key")).unwrap();
-/// let obj = Example {id: ExampleId::from(12345)};
-/// let obj_str = serde_json::to_string(&obj).unwrap();
-/// assert_eq!(obj_str, "{\"id\":\"example_VgwPy6rwatl\"}");
-/// ```
 #[cfg_attr(feature = "diesel", derive(AsExpression))]
 #[cfg_attr(feature = "diesel", diesel(sql_type = BigInt))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
