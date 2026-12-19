@@ -1,9 +1,8 @@
-use once_cell::sync::Lazy;
-use std::sync::Mutex;
+use std::sync::OnceLock;
 
 use crate::field::clear_codec_cache;
 
-static GLOBAL_CONFIG: Lazy<Mutex<Option<Config>>> = Lazy::new(|| Mutex::new(None));
+static GLOBAL_CONFIG: OnceLock<Config> = OnceLock::new();
 
 thread_local! {
     static THREAD_LOCAL_CONFIG: std::cell::RefCell<Option<Config>> =
@@ -20,6 +19,7 @@ pub struct Config {
 
 #[derive(Debug)]
 pub enum ConfigError {
+    AlreadyConfigured,
     InvalidMacLength,
     InvalidVersion,
     InvalidZeroPadLength,
@@ -64,15 +64,21 @@ impl Config {
         }
     }
 
-    /// Sets the global configuration. This should be called before the `Field` type methods
-    /// are called.
-    pub fn set_global(config: Config) {
-        let mut global_config = GLOBAL_CONFIG.lock().unwrap();
-        *global_config = Some(config);
+    /// Initializes the global configuration for [`Field`](crate::Field) once at startup.
+    ///
+    /// Further calls return [`ConfigError::AlreadyConfigured`] and leave the
+    /// original configuration in effect on all threads.
+    pub fn set_global(config: Config) -> Result<(), ConfigError> {
+        GLOBAL_CONFIG
+            .set(config)
+            .map_err(|_| ConfigError::AlreadyConfigured)
     }
 
-    /// Sets the thread-local configuration. This takes precedence over the global configuration
-    /// for the current thread only.
+    /// Overrides the global configuration on the current thread until
+    /// [`clear_thread_local`](Self::clear_thread_local) is called.
+    ///
+    /// This is useful in tests. Async tasks can share or move between threads,
+    /// so this should not be used for per-request configuration.
     pub fn set_thread_local(config: Config) {
         THREAD_LOCAL_CONFIG.with(|tl_config| {
             *tl_config.borrow_mut() = Some(config);
@@ -91,15 +97,9 @@ impl Config {
     /// Accesses the effective configuration, checking thread-local first, then global.
     /// Thread-local configuration takes precedence over global configuration.
     pub fn effective() -> Option<Config> {
-        // Check thread-local first
-        let thread_local = THREAD_LOCAL_CONFIG.with(|tl_config| tl_config.borrow().clone());
-
-        if thread_local.is_some() {
-            thread_local
-        } else {
-            // Fall back to global
-            GLOBAL_CONFIG.lock().unwrap().clone()
-        }
+        THREAD_LOCAL_CONFIG
+            .with(|config| config.borrow().clone())
+            .or_else(Self::global)
     }
 
     /// Accesses the global configuration, if set.
@@ -107,6 +107,6 @@ impl Config {
     /// **Note**: Consider using `Config::effective()` instead, which checks
     /// thread-local configuration first.
     pub fn global() -> Option<Config> {
-        GLOBAL_CONFIG.lock().unwrap().clone()
+        GLOBAL_CONFIG.get().cloned()
     }
 }
