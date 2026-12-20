@@ -9,20 +9,13 @@
 //! ```
 
 use proc_macro::TokenStream;
-use quote::{format_ident, quote};
+use quote::quote;
 use syn::{Data, DeriveInput, Error, Fields, LitStr, Result, parse_macro_input};
 
-/// Derive an ID wrapper and its type marker for a single-field tuple struct.
+/// Derive a typed ID for a tuple struct wrapping `Field<Self>`.
 ///
-/// The wrapper must implement `Debug` so it works with any combination of
-/// database features. The macro generates the marker by appending `Marker`
-/// to the wrapper's name.
-///
-/// ```ignore
-/// #[derive(Debug, cryptid_rs::CryptidField)]
-/// #[cryptid(prefix = "user")]
-/// struct UserId(cryptid_rs::Field<UserIdMarker>);
-/// ```
+/// The wrapper implements `TypeMarker` and must implement `Debug`.
+/// See the [example](https://docs.rs/cryptid-rs/1/cryptid_rs/#optional-features).
 ///
 /// The prefix must contain at least one character. Use ASCII letters,
 /// digits, `-`, `.`, `_` or `~`. If you renamed `cryptid-rs` to `ids` in
@@ -78,22 +71,18 @@ fn options(input: &DeriveInput) -> Result<(String, syn::Path)> {
 
 fn expand(input: DeriveInput) -> Result<proc_macro2::TokenStream> {
     let name = &input.ident;
-    let visibility = &input.vis;
-    let marker = format_ident!("{}Marker", name);
     let is_newtype = matches!(&input.data, Data::Struct(s)
         if matches!(&s.fields, Fields::Unnamed(fields) if fields.unnamed.len() == 1));
     if !is_newtype || !input.generics.params.is_empty() {
         return Err(Error::new_spanned(
             name,
-            format!(
-                "expected a tuple struct such as `struct {name}(cryptid_rs::Field<{marker}>);`"
-            ),
+            format!("expected a tuple struct such as `struct {name}(cryptid_rs::Field<Self>);`"),
         ));
     }
     let (prefix, crate_path) = options(&input)?;
 
     let diesel_impl = cfg!(feature = "diesel").then(|| {
-        let field = quote!(#crate_path::Field<#marker>);
+        let field = quote!(#crate_path::Field<#name>);
         let types = [quote!(sql_types::BigInt), quote!(sql_types::Nullable<sql_types::BigInt>)];
         let bindings = types.iter().map(|sql_type| {
             // Field is Copy even if the user's wrapper isn't. Bind the inner
@@ -138,7 +127,7 @@ fn expand(input: DeriveInput) -> Result<proc_macro2::TokenStream> {
 
         impl sqlx::Type<sqlx::Postgres> for #name {
             fn type_info() -> sqlx::postgres::PgTypeInfo {
-                <#crate_path::Field<#marker> as sqlx::Type<sqlx::Postgres>>::type_info()
+                <#crate_path::Field<#name> as sqlx::Type<sqlx::Postgres>>::type_info()
             }
         }
 
@@ -167,7 +156,7 @@ fn expand(input: DeriveInput) -> Result<proc_macro2::TokenStream> {
             }
 
             fn accepts(ty: &pg_types::Type) -> bool {
-                <#crate_path::Field<#marker> as pg_types::ToSql>::accepts(ty)
+                <#crate_path::Field<#name> as pg_types::ToSql>::accepts(ty)
             }
 
             pg_types::to_sql_checked!();
@@ -179,7 +168,7 @@ fn expand(input: DeriveInput) -> Result<proc_macro2::TokenStream> {
             }
 
             fn accepts(ty: &pg_types::Type) -> bool {
-                <#crate_path::Field<#marker> as pg_types::FromSql>::accepts(ty)
+                <#crate_path::Field<#name> as pg_types::FromSql>::accepts(ty)
             }
         }
     });
@@ -198,7 +187,7 @@ fn expand(input: DeriveInput) -> Result<proc_macro2::TokenStream> {
                 }
 
                 fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-                    <#crate_path::Field<#marker> as schemars::JsonSchema>::json_schema(generator)
+                    <#crate_path::Field<#name> as schemars::JsonSchema>::json_schema(generator)
                 }
             }
         }
@@ -211,7 +200,7 @@ fn expand(input: DeriveInput) -> Result<proc_macro2::TokenStream> {
 
             impl utoipa::PartialSchema for #name {
                 fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
-                    #crate_path::__private::openapi_schema::<#marker>(stringify!(#name), #description)
+                    #crate_path::__private::openapi_schema::<#name>(stringify!(#name), #description)
                 }
             }
 
@@ -220,21 +209,13 @@ fn expand(input: DeriveInput) -> Result<proc_macro2::TokenStream> {
     });
 
     Ok(quote! {
-        #[doc = concat!("Type marker for `", stringify!(#name), "`.")]
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-        #visibility struct #marker;
-
         // Scope imports to one expansion, even when a module defines several IDs.
         const _: () = {
             use ::core::result::Result;
             use #crate_path::__private::{serde, uuid};
 
-            // A downstream crate can enable Diesel or postgres-types at any time.
-            fn require_debug<T: ::core::fmt::Debug>() {}
-            let _ = require_debug::<#name>;
-
-            impl #crate_path::TypeMarker for #marker {
-                fn name() -> &'static str { #prefix }
+            impl #crate_path::TypeMarker for #name {
+                const PREFIX: &'static str = #prefix;
             }
 
             impl #name {
@@ -282,15 +263,6 @@ fn expand(input: DeriveInput) -> Result<proc_macro2::TokenStream> {
                 fn fmt(&self, f: &mut ::core::fmt::Formatter) -> ::core::fmt::Result {
                     ::core::fmt::Display::fmt(&self.0, f)
                 }
-            }
-
-            impl ::core::ops::Deref for #name {
-                type Target = #crate_path::Field<#marker>;
-                fn deref(&self) -> &Self::Target { &self.0 }
-            }
-
-            impl ::core::ops::DerefMut for #name {
-                fn deref_mut(&mut self) -> &mut Self::Target { &mut self.0 }
             }
 
             impl serde::Serialize for #name {

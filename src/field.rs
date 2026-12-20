@@ -9,7 +9,7 @@ use crate::{Error, config};
 /// Identifies a distinct kind of object for [`Field`].
 pub trait TypeMarker: std::fmt::Debug {
     /// A stable, unique prefix for this type, without the trailing underscore.
-    fn name() -> &'static str;
+    const PREFIX: &'static str;
 }
 
 /// A type-safe object ID backed by a `u64`.
@@ -69,7 +69,7 @@ impl<T: TypeMarker> From<Field<T>> for u64 {
 
 impl<T: TypeMarker> fmt::Display for Field<T> {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        let codec = config::codec(T::name()).expect("initialize Config before formatting IDs");
+        let codec = config::codec(T::PREFIX).expect("initialize Config before formatting IDs");
         f.write_str(&codec.encode(self.id))
     }
 }
@@ -81,13 +81,13 @@ impl<T: TypeMarker> Field<T> {
     ///
     /// Panics if no global or thread-local configuration has been set.
     pub fn encode_uuid(self) -> Uuid {
-        let codec = config::codec(T::name()).expect("initialize Config before encoding UUIDs");
+        let codec = config::codec(T::PREFIX).expect("initialize Config before encoding UUIDs");
         codec.encode_uuid(self.id)
     }
 
     /// Decrypts a `Uuid` value back into a `Field<T>`.
     pub fn decode_uuid(uuid: Uuid) -> Result<Self, Error> {
-        config::codec(T::name())?.decode_uuid(uuid).map(Self::from)
+        config::codec(T::PREFIX)?.decode_uuid(uuid).map(Self::from)
     }
 }
 
@@ -96,7 +96,7 @@ impl<T: TypeMarker> Serialize for Field<T> {
     where
         S: Serializer,
     {
-        let codec = config::codec(T::name()).map_err(serde::ser::Error::custom)?;
+        let codec = config::codec(T::PREFIX).map_err(serde::ser::Error::custom)?;
         serializer.serialize_str(&codec.encode(self.id))
     }
 }
@@ -115,6 +115,6 @@ impl<T: TypeMarker> std::str::FromStr for Field<T> {
     type Err = Error;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        config::codec(T::name())?.decode(s).map(Self::from)
+        config::codec(T::PREFIX)?.decode(s).map(Self::from)
     }
 }

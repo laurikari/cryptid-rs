@@ -25,7 +25,7 @@ use cryptid_rs::{Config, Field, TypeMarker};
 struct User;
 
 impl TypeMarker for User {
-    fn name() -> &'static str { "user" }
+    const PREFIX: &'static str = "user";
 }
 
 type UserId = Field<User>;
@@ -74,16 +74,17 @@ underscore. For example, `user_VTa3YCz2u3C` is 16 characters long.
 
 ## Optional features
 
-The default build includes Serde and UUID support. With `features = ["derive"]`,
-the macro generates the marker and implements conversions, parsing, display
-and Serde for a newtype.
+The default build includes Serde and UUID support.
+
+With `features = ["derive"]`, `CryptidField` implements `TypeMarker`,
+conversions, parsing, display and Serde for the newtype.
 
 ```rust,ignore
 use cryptid_rs::{CryptidField, Field};
 
 #[derive(CryptidField, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cryptid(prefix = "user")]
-struct UserId(Field<UserIdMarker>);
+struct UserId(Field<Self>);
 ```
 
 All five integrations below support both `Field<T>` and derived IDs.
@@ -153,7 +154,8 @@ newer compiler, set [`resolver.incompatible-rust-versions = "fallback"`](https:/
 in the application's `.cargo/config.toml` before updating its lockfile.
 Rust 2024 workspaces use this setting by default.
 
-Default string and UUID encodings are unchanged.
+Default string and UUID encodings are unchanged if you keep the same key
+and prefix.
 
 - Enable `diesel` explicitly if needed. If upgrading from 0.2.0, select your
   SQLx runtime and TLS features in the application.
@@ -161,9 +163,15 @@ Default string and UUID encodings are unchanged.
   `serde`'s `derive` feature. Cryptid no longer enables it for you.
 - Handle the result of `Config::set_global`. Repeated calls return
   `ConfigError::AlreadyConfigured`. `Config::new` now panics on an empty key.
-- For derived IDs, implement `Debug` and use `text.parse::<UserId>()` or
-  import `std::str::FromStr` to call `UserId::from_str`. Prefixes must be
-  nonempty and contain only ASCII letters, digits, `-`, `.`, `_` or `~`.
+- In `TypeMarker` implementations, replace `fn name()` with an associated
+  constant such as `const PREFIX: &'static str = "user";`.
+- For derived IDs, change `struct UserId(Field<UserIdMarker>);` to
+  `struct UserId(Field<Self>);` and derive `Debug`. The macro no longer
+  generates `UserIdMarker` or implements `Deref` and `DerefMut`. The UUID
+  methods and conversions to and from `u64` still work.
+- Use `text.parse::<UserId>()` or import `std::str::FromStr` to call
+  `UserId::from_str`. Derived IDs require a nonempty prefix containing only
+  ASCII letters, digits, `-`, `.`, `_` or `~`.
 - `UserId::from` on a derived ID now accepts both `u64` and `i64`. For integer
   literals above `i32::MAX`, specify the type, e.g. `UserId::from(4_000_000_000_u64)`.
 - Use a wildcard arm when matching `Error` or `ConfigError`. The

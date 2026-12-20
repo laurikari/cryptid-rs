@@ -1,14 +1,14 @@
 #![cfg(feature = "derive")]
 
-use cryptid_rs::{self as ids, Config, CryptidField, Field};
+use cryptid_rs::{self as ids, Config, CryptidField, Field, TypeMarker};
 
 #[derive(CryptidField, Debug, PartialEq)]
 #[cryptid(prefix = "user")]
-struct UserId(Field<UserIdMarker>);
+struct UserId(Field<Self>);
 
 #[derive(ids::CryptidField, Debug)]
 #[cryptid(prefix = r"org.team", crate = "ids")]
-struct TeamId(ids::Field<TeamIdMarker>);
+struct TeamId(ids::Field<Self>);
 
 #[test]
 fn derived_ids_accept_integer_literals_and_database_keys() {
@@ -22,6 +22,8 @@ fn derived_ids_work_with_strings_uuids_and_serde() {
     Config::set_thread_local(Config::new(&[7; 32]));
     let id: UserId = 42u64.into();
     let text = id.to_string();
+    assert_eq!(UserId::PREFIX, "user");
+    assert_eq!(text, Field::<UserId>::from(42).to_string());
     assert!(text.starts_with("user_"));
     assert_eq!(text.parse::<UserId>().unwrap(), id);
     assert!(text.parse::<TeamId>().is_err());

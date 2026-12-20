@@ -28,9 +28,7 @@ fn field_uses_raw_bigint() {
     #[derive(Debug)]
     struct User;
     impl TypeMarker for User {
-        fn name() -> &'static str {
-            "user"
-        }
+        const PREFIX: &'static str = "user";
     }
     check_bigint::<Field<User>>();
 }
@@ -40,6 +38,6 @@ fn field_uses_raw_bigint() {
 fn derived_id_uses_raw_bigint() {
     #[derive(Debug, cryptid_rs::CryptidField)]
     #[cryptid(prefix = "user")]
-    struct UserId(Field<UserIdMarker>);
+    struct UserId(Field<Self>);
     check_bigint::<UserId>();
 }

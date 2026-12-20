@@ -8,7 +8,7 @@ fn component_name<T: TypeMarker>() -> Cow<'static, str> {
     use std::fmt::Write;
 
     let mut name = String::from("Cryptid_");
-    for byte in T::name().bytes() {
+    for byte in T::PREFIX.bytes() {
         match byte {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'.' | b'-' => name.push(byte as char),
             _ => write!(name, "_{byte:02X}").unwrap(),
@@ -20,7 +20,7 @@ fn component_name<T: TypeMarker>() -> Cow<'static, str> {
 // Handwritten markers can contain any regex metacharacter.
 fn pattern<T: TypeMarker>() -> String {
     let mut pattern = String::from("^");
-    for ch in T::name().chars() {
+    for ch in T::PREFIX.chars() {
         if r"\.^$|?*+()[]{}".contains(ch) {
             pattern.push('\\');
         }
@@ -55,7 +55,7 @@ pub fn openapi_schema<T: TypeMarker>(title: &str, description: &str) -> RefOr<Sc
         .title(Some(title))
         .description(Some(description))
         .pattern(Some(pattern::<T>()))
-        .examples([format!("{}_1a2b3c4d5ef", T::name())])
+        .examples([format!("{}_1a2b3c4d5ef", T::PREFIX)])
         .build()
         .into()
 }
@@ -65,7 +65,7 @@ impl<T: TypeMarker> utoipa::PartialSchema for Field<T> {
     fn schema() -> RefOr<Schema> {
         openapi_schema::<T>(
             &component_name::<T>(),
-            &format!("{} identifier.", T::name()),
+            &format!("{} identifier.", T::PREFIX),
         )
     }
 }

@@ -4,9 +4,7 @@ use cryptid_rs::{Codec, Config, ConfigError, Error, Field, TypeMarker};
 struct User;
 
 impl TypeMarker for User {
-    fn name() -> &'static str {
-        "user"
-    }
+    const PREFIX: &'static str = "user";
 }
 
 type UserId = Field<User>;
@@ -32,7 +30,7 @@ fn field_configuration() {
     assert!(serde_json::from_str::<UserId>(r#""user_123""#).is_err());
 
     let global = Config::new(&[1; 32]);
-    let encoded = Codec::new("user", &global).encode(123);
+    let encoded = Codec::new(User::PREFIX, &global).encode(123);
     Config::set_global(global).unwrap();
     assert_eq!(id.to_string(), encoded);
 
@@ -44,7 +42,7 @@ fn field_configuration() {
     assert_eq!(id.to_string(), encoded);
 
     for config in [local, Config::new(&[3; 32])] {
-        let expected = Codec::new("user", &config).encode(123);
+        let expected = Codec::new(User::PREFIX, &config).encode(123);
         Config::set_thread_local(config);
         assert_eq!(id.to_string(), expected);
     }
