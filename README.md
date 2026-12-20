@@ -158,6 +158,24 @@ rotation, issue new IDs under a new prefix and use separate codecs for the
 two versions while migrating links. Retire the old codec when the migration
 is complete.
 
+### Separating passkey handles from public IDs
+
+If you used `UserId` for both, leave its key, prefix and settings alone so
+links stay valid. Keep the exact [WebAuthn user handle](https://www.w3.org/TR/webauthn-3/#user-handle)
+bytes for each account. If you computed handles on demand, reproduce them
+once with the original settings and byte representation. Check that every
+enrolled account has a stored handle before switching.
+
+Use `Codec::new("user-uuid", &config)` only for an account's first handle.
+Store it and reuse it for every passkey on that account. UUIDs carry no
+prefix. At sign-in, match any returned handle to the stored account and
+credential as part of
+[WebAuthn verification](https://www.w3.org/TR/webauthn-3/#sctn-verifying-assertion).
+
+```sh
+cargo run --example passkey_handles --features derive
+```
+
 ## Upgrading from 0.2
 
 If a Rust 2021 application on Rust 1.85 resolves dependencies that require a
@@ -166,7 +184,8 @@ in the application's `.cargo/config.toml` before updating its lockfile.
 Rust 2024 workspaces use this setting by default.
 
 Default string and UUID encodings are unchanged if you keep the same key
-and prefix.
+and prefix. You can [separate passkey handles from public IDs](#separating-passkey-handles-from-public-ids)
+in a later step.
 
 - Enable `diesel` explicitly if needed. If upgrading from 0.2.0, select your
   SQLx runtime and TLS features in the application.

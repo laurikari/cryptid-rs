@@ -27,6 +27,7 @@ jobs:
       - run: cargo test
       - run: cargo test --features derive --test derive
       - run: cargo run --example async_serde --features derive
+      - run: cargo run --example passkey_handles --features derive
       - run: cargo test --features schemars,postgres-types --test schema --test postgres
       - run: cargo test --workspace --all-features
       - name: Check optional README example
