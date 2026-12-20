@@ -190,6 +190,8 @@ and prefix.
   `EncryptionFailed` and `InvalidVersion` variants have been removed.
 
 Review custom formats before upgrading. Minimum integer widths are now 3–8
-bytes and tags are 4–8 bytes. An 8-byte tag always selects an 8-byte integer.
-Reissue IDs with a shorter legacy width under that setting, or with settings
-outside these ranges, using the original database keys.
+bytes and tags are 4–8 bytes. If you used `hmac_length(8)` with a minimum
+width below 8 (including the default of 4), strings for values below 2⁵⁶
+change. With an 8-byte tag, 1.0 always encodes an 8-byte integer. Reissue
+those IDs and any IDs outside the supported settings from the original
+database keys.

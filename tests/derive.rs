@@ -18,21 +18,29 @@ fn derived_ids_accept_integer_literals_and_database_keys() {
 }
 
 #[test]
-fn derived_ids_work_with_strings_uuids_and_serde() {
+fn derived_ids_round_trip_0_2_1_encodings() {
     Config::set_thread_local(Config::new(&[7; 32]));
-    let id: UserId = 42u64.into();
-    let text = id.to_string();
     assert_eq!(UserId::PREFIX, "user");
-    assert_eq!(text, Field::<UserId>::from(42).to_string());
-    assert!(text.starts_with("user_"));
-    assert_eq!(text.parse::<UserId>().unwrap(), id);
-    assert!(text.parse::<TeamId>().is_err());
-    let json = serde_json::to_string(&id).unwrap();
-    assert_eq!(json, format!(r#""{text}""#));
-    assert_eq!(serde_json::from_str::<UserId>(&json).unwrap(), id);
-    let uuid = UserId::from(42).encode_uuid();
-    assert_eq!(UserId::decode_uuid(uuid).unwrap(), id);
-    assert_eq!(u64::from(id), 42);
+    // Generated with v0.2.1, including both sides of the first width change.
+    for (key, text) in [
+        (42, "user_S89iITw1zxI"),
+        (u64::from(u32::MAX), "user_PnxTzodRh88"),
+        (1 << 32, "user_1xLoT19w4y9Z3"),
+        (u64::MAX, "user_28VEVb8Em8843YRa3"),
+    ] {
+        let id = UserId::from(key);
+        assert_eq!(id.to_string(), text);
+        assert_eq!(Field::<UserId>::from(key).to_string(), text);
+        assert_eq!(text.parse::<UserId>().unwrap(), id);
+        assert!(text.parse::<TeamId>().is_err());
+        let json = format!(r#""{text}""#);
+        assert_eq!(serde_json::to_string(&id).unwrap(), json);
+        assert_eq!(serde_json::from_str::<UserId>(&json).unwrap(), id);
+        assert_eq!(u64::from(id), key);
+    }
+    let uuid = "3eddbe02-8899-fe18-85d9-b34e54e853b7".parse().unwrap();
+    assert_eq!(UserId::from(42).encode_uuid(), uuid);
+    assert_eq!(UserId::decode_uuid(uuid).unwrap(), UserId::from(42));
     Config::clear_thread_local();
 }
 
