@@ -56,11 +56,12 @@ const SENTINEL: u8 = 1;
 /// ```
 /// use cryptid_rs::{Codec, Config};
 ///
-/// let config = Config::new(&[7; 32]); // Example key only.
+/// let config = Config::new(&[7; 32]).hmac_length(8)?; // Example key only.
 /// let users = Codec::new("user", &config);
 /// let id = users.encode(12345);
 /// assert_eq!(users.decode(&id), Ok(12345));
 /// assert_eq!(users.decode_uuid(users.encode_uuid(12345)), Ok(12345));
+/// # Ok::<(), cryptid_rs::ConfigError>(())
 /// ```
 pub struct Codec {
     ff1: FF1<Aes256>,
@@ -224,6 +225,19 @@ mod tests {
         for (input, expected) in test_cases {
             assert_eq!(codec.encode(input), expected);
             assert_eq!(codec.decode(expected).unwrap(), input);
+        }
+    }
+
+    #[test]
+    fn string_lengths() {
+        let config = Config::new(&[7; 32]);
+        let users = Codec::new("user", &config);
+        assert_eq!(users.encode(u32::MAX.into()).len(), "user_".len() + 11);
+        assert_eq!(users.encode(u64::MAX).len(), "user_".len() + 17);
+
+        let padded = Codec::new("user", &config.zero_pad_length(8).unwrap());
+        for id in [0, u32::MAX.into(), u64::MAX] {
+            assert_eq!(padded.encode(id).len(), "user_".len() + 17);
         }
     }
 

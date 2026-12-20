@@ -51,10 +51,26 @@ tests, but async tasks can share or move between threads.
 ```rust
 use cryptid_rs::{Codec, Config};
 
-let users = Codec::new("user", &Config::new(&[7; 32])); // Example key only.
+let config = Config::new(&[7; 32]); // Example key only.
+let users = Codec::new("user", &config);
 assert_eq!(users.decode("user_VTa3YCz2u3C"), Ok(123));
-assert_eq!(users.decode_uuid(users.encode_uuid(123)), Ok(123));
+
+// Use a separate prefix for UUIDs with the default string settings.
+let uuids = Codec::new("user-uuid", &config);
+assert_eq!(uuids.decode_uuid(uuids.encode_uuid(123)), Ok(123));
 ```
+
+## How long are the IDs?
+
+For strings, add the length of the prefix and one character for the
+underscore. For example, `user_VTa3YCz2u3C` is 16 characters long.
+
+| Format | Length |
+| --- | --- |
+| Default | 11 characters through `u32::MAX`, up to 17 for larger keys |
+| `zero_pad_length(8)` with the default tag | 17 characters |
+| `hmac_length(8)` | Up to 22 characters. Base62 omits leading zeros. |
+| UUID | 16 bytes, or 36 characters with hyphens. No prefix. |
 
 ## Optional features
 
@@ -137,9 +153,21 @@ newer compiler, set [`resolver.incompatible-rust-versions = "fallback"`](https:/
 in the application's `.cargo/config.toml` before updating its lockfile.
 Rust 2024 workspaces use this setting by default.
 
-Default string and UUID encodings are unchanged. Enable `diesel` explicitly
-if needed and handle the result of `Config::set_global`. Repeated calls return
-`ConfigError::AlreadyConfigured`. Derived IDs support `text.parse::<UserId>()`.
+Default string and UUID encodings are unchanged.
+
+- Enable `diesel` explicitly if needed. If upgrading from 0.2.0, select your
+  SQLx runtime and TLS features in the application.
+- If you derive `Serialize` or `Deserialize` on your own structs, enable
+  `serde`'s `derive` feature. Cryptid no longer enables it for you.
+- Handle the result of `Config::set_global`. Repeated calls return
+  `ConfigError::AlreadyConfigured`. `Config::new` now panics on an empty key.
+- For derived IDs, implement `Debug` and use `text.parse::<UserId>()` or
+  import `std::str::FromStr` to call `UserId::from_str`. Prefixes must be
+  nonempty and contain only ASCII letters, digits, `-`, `.`, `_` or `~`.
+- `UserId::from` on a derived ID now accepts both `u64` and `i64`. For integer
+  literals above `i32::MAX`, specify the type, e.g. `UserId::from(4_000_000_000_u64)`.
+- Use a wildcard arm when matching `Error` or `ConfigError`. The
+  `EncryptionFailed` and `InvalidVersion` variants have been removed.
 
 Review custom formats before upgrading. Minimum integer widths are now 3–8
 bytes and tags are 4–8 bytes. An 8-byte tag always selects an 8-byte integer.
