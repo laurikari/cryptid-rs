@@ -5,23 +5,19 @@ use cryptid_rs::{Field, TypeMarker};
 #[derive(Debug)]
 struct Team;
 impl TypeMarker for Team {
-    fn name() -> &'static str {
-        "org.team"
-    }
+    const PREFIX: &'static str = "org.team";
 }
 
 #[derive(Debug)]
 struct Group;
 impl TypeMarker for Group {
-    fn name() -> &'static str {
-        "org~group"
-    }
+    const PREFIX: &'static str = "org~group";
 }
 
 #[cfg(feature = "derive")]
 #[derive(Debug, cryptid_rs::CryptidField)]
 #[cryptid(prefix = "org.team")]
-struct TeamId(Field<TeamIdMarker>);
+struct TeamId(Field<Self>);
 
 fn check_schema(schema: serde_json::Value) {
     assert_eq!(schema["type"], "string");

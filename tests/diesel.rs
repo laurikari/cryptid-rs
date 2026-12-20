@@ -5,7 +5,7 @@ use diesel::{debug_query, pg::Pg, prelude::*, query_dsl::LoadQuery, sql_types::B
 
 #[derive(CryptidField, Debug)]
 #[cryptid(prefix = "user")]
-struct UserId(Field<UserIdMarker>);
+struct UserId(Field<Self>);
 
 diesel::table! {
     users (id) {
@@ -18,7 +18,7 @@ diesel::table! {
 fn postgres_bigint_queries() {
     fn reads_ids<'q>(_: &impl LoadQuery<'q, PgConnection, (UserId, Option<UserId>)>) {}
 
-    type RawId = Field<UserIdMarker>;
+    type RawId = Field<UserId>;
     let id = <UserId as Queryable<BigInt, Pg>>::build(-1).unwrap();
     let raw = <RawId as Queryable<BigInt, Pg>>::build(-1).unwrap();
     assert_eq!(u64::from(raw), u64::MAX);
