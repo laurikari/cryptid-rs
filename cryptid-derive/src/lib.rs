@@ -204,11 +204,6 @@ fn expand(input: DeriveInput) -> Result<proc_macro2::TokenStream> {
             }
 
             impl #name {
-                // Keep untyped integer literals unambiguous alongside From<i64>.
-                pub fn from(id: u64) -> Self {
-                    id.into()
-                }
-
                 pub fn encode_uuid(self) -> uuid::Uuid {
                     self.0.encode_uuid()
                 }
@@ -236,6 +231,11 @@ fn expand(input: DeriveInput) -> Result<proc_macro2::TokenStream> {
             // Preserve the BIGINT conversions used by sqlx::query_as!.
             impl From<i64> for #name {
                 fn from(id: i64) -> Self { Self::from(id as u64) }
+            }
+
+            // Unsuffixed literals in UserId::from(42) default to i32.
+            impl From<i32> for #name {
+                fn from(id: i32) -> Self { Self::from(i64::from(id)) }
             }
 
             impl From<#name> for i64 {

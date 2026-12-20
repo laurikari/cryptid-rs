@@ -11,6 +11,13 @@ struct UserId(Field<UserIdMarker>);
 struct TeamId(Field<TeamIdMarker>);
 
 #[test]
+fn derived_ids_accept_integer_literals_and_database_keys() {
+    assert_eq!(UserId::from(42), UserId::from(42_u64));
+    assert_eq!(UserId::from(-1_i64), UserId::from(u64::MAX));
+    assert_eq!(i64::from(TeamId::from(i64::MIN)), i64::MIN);
+}
+
+#[test]
 fn derived_ids_work_with_strings_uuids_and_serde() {
     Config::set_thread_local(Config::new(&[7; 32]));
     let id: UserId = 42u64.into();
