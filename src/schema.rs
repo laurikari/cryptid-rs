@@ -49,11 +49,10 @@ use utoipa::openapi::{
 
 /// Builds the OpenAPI string schema using the prefix from the ID's marker.
 #[cfg(feature = "utoipa")]
-pub fn openapi_schema<T: TypeMarker>(title: &str, description: &str) -> RefOr<Schema> {
+pub fn openapi_schema<T: TypeMarker>(title: &str) -> RefOr<Schema> {
     ObjectBuilder::new()
         .schema_type(Type::String)
         .title(Some(title))
-        .description(Some(description))
         .pattern(Some(pattern::<T>()))
         .examples([format!("{}_1a2b3c4d5ef", T::PREFIX)])
         .build()
@@ -63,10 +62,7 @@ pub fn openapi_schema<T: TypeMarker>(title: &str, description: &str) -> RefOr<Sc
 #[cfg(feature = "utoipa")]
 impl<T: TypeMarker> utoipa::PartialSchema for Field<T> {
     fn schema() -> RefOr<Schema> {
-        openapi_schema::<T>(
-            &component_name::<T>(),
-            &format!("{} identifier.", T::PREFIX),
-        )
+        openapi_schema::<T>(&component_name::<T>())
     }
 }
 
