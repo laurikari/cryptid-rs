@@ -1,8 +1,5 @@
-use std::cell::RefCell;
-use std::collections::HashMap;
 use std::fmt;
 use std::hash::{Hash, Hasher};
-use std::rc::Rc;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use uuid::Uuid;
@@ -21,32 +18,7 @@ use diesel::sql_types::BigInt;
 #[cfg(feature = "sqlx")]
 use sqlx::{Postgres, Type, postgres::PgTypeInfo};
 
-use crate::{Codec, Config, Error};
-
-thread_local! {
-    static CODEC_CACHE: RefCell<HashMap<&'static str, Rc<Codec>>> = RefCell::new(HashMap::new());
-}
-
-/// Clears the thread-local codec cache. This should be called when the thread-local
-/// configuration changes to ensure codecs use the new configuration.
-pub(crate) fn clear_codec_cache() {
-    CODEC_CACHE.with(|cache| {
-        cache.borrow_mut().clear();
-    });
-}
-
-fn get_or_create_codec(name: &'static str) -> Result<Rc<Codec>, Error> {
-    CODEC_CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        if let Some(codec) = cache.get(name) {
-            return Ok(codec.clone());
-        }
-        let config = Config::effective().ok_or(Error::NotConfigured)?;
-        let codec = Rc::new(Codec::new(name, &config));
-        cache.insert(name, codec.clone());
-        Ok(codec)
-    })
-}
+use crate::{Error, config};
 
 /// Identifies a distinct kind of object for [`Field`].
 pub trait TypeMarker: std::fmt::Debug {
@@ -59,7 +31,7 @@ pub trait TypeMarker: std::fmt::Debug {
 /// Serde and [`std::fmt::Display`] use a prefixed string. The optional
 /// Diesel, SQLx and postgres-types integrations use the raw PostgreSQL `BIGINT` value.
 ///
-/// Initialize [`Config::set_global`] before formatting or encoding IDs. Without
+/// Initialize [`crate::Config::set_global`] before formatting or encoding IDs. Without
 /// a global or thread-local configuration, formatting and [`Self::encode_uuid`]
 /// panic, while parsing and Serde operations return an error.
 #[cfg_attr(feature = "diesel", derive(AsExpression))]
@@ -111,8 +83,7 @@ impl<T: TypeMarker> From<Field<T>> for u64 {
 
 impl<T: TypeMarker> fmt::Display for Field<T> {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        let codec =
-            get_or_create_codec(T::name()).expect("initialize Config before formatting IDs");
+        let codec = config::codec(T::name()).expect("initialize Config before formatting IDs");
         f.write_str(&codec.encode(self.id))
     }
 }
@@ -124,16 +95,13 @@ impl<T: TypeMarker> Field<T> {
     ///
     /// Panics if no global or thread-local configuration has been set.
     pub fn encode_uuid(self) -> Uuid {
-        let codec =
-            get_or_create_codec(T::name()).expect("initialize Config before encoding UUIDs");
+        let codec = config::codec(T::name()).expect("initialize Config before encoding UUIDs");
         codec.encode_uuid(self.id)
     }
 
     /// Decrypts a `Uuid` value back into a `Field<T>`.
     pub fn decode_uuid(uuid: Uuid) -> Result<Self, Error> {
-        get_or_create_codec(T::name())?
-            .decode_uuid(uuid)
-            .map(Self::from)
+        config::codec(T::name())?.decode_uuid(uuid).map(Self::from)
     }
 }
 
@@ -142,7 +110,7 @@ impl<T: TypeMarker> Serialize for Field<T> {
     where
         S: Serializer,
     {
-        let codec = get_or_create_codec(T::name()).map_err(serde::ser::Error::custom)?;
+        let codec = config::codec(T::name()).map_err(serde::ser::Error::custom)?;
         serializer.serialize_str(&codec.encode(self.id))
     }
 }
@@ -161,7 +129,7 @@ impl<T: TypeMarker> std::str::FromStr for Field<T> {
     type Err = Error;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        get_or_create_codec(T::name())?.decode(s).map(Self::from)
+        config::codec(T::name())?.decode(s).map(Self::from)
     }
 }
 
