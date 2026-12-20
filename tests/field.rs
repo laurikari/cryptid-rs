@@ -1,6 +1,6 @@
 use cryptid_rs::{Codec, Config, ConfigError, Error, Field, TypeMarker};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 struct User;
 
 impl TypeMarker for User {
@@ -10,6 +10,14 @@ impl TypeMarker for User {
 }
 
 type UserId = Field<User>;
+
+#[test]
+fn field_value_traits_need_only_a_type_marker() {
+    let id = UserId::from(1);
+    let ids = std::collections::HashSet::from([id, id, UserId::from(2)]);
+    assert_eq!(ids.len(), 2);
+    assert!(ids.contains(&UserId::from(1)));
+}
 
 // Keep the full process-wide lifecycle in one test so initialization cannot race.
 #[test]

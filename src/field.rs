@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt;
+use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -63,10 +64,33 @@ pub trait TypeMarker: std::fmt::Debug {
 /// panic, while parsing and Serde operations return an error.
 #[cfg_attr(feature = "diesel", derive(AsExpression))]
 #[cfg_attr(feature = "diesel", diesel(sql_type = BigInt))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug)]
 pub struct Field<T: TypeMarker> {
     pub(crate) id: u64,
     _marker: std::marker::PhantomData<T>,
+}
+
+// Deriving these traits would require the marker to implement them too.
+impl<T: TypeMarker> Copy for Field<T> {}
+
+impl<T: TypeMarker> Clone for Field<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T: TypeMarker> PartialEq for Field<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+
+impl<T: TypeMarker> Eq for Field<T> {}
+
+impl<T: TypeMarker> Hash for Field<T> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.id.hash(state);
+    }
 }
 
 impl<T: TypeMarker> From<u64> for Field<T> {

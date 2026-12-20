@@ -21,7 +21,7 @@ configuration once at startup, before formatting or serializing IDs.
 ```rust
 use cryptid_rs::{Config, Field, TypeMarker};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug)]
 struct User;
 
 impl TypeMarker for User {
