@@ -46,8 +46,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 For explicit key management, create a `Codec` directly. This also works when
-different tenants need different keys. Thread-local overrides are useful in
-tests, but async tasks can share or move between threads.
+different tenants need different keys.
 
 ```rust
 use cryptid_rs::{Codec, Config};
@@ -117,6 +116,20 @@ For `/users/{id}`, use `Path(id): Path<UserId>` in
 [Axum](https://docs.rs/axum/latest/axum/extract/struct.Path.html) or
 `id: web::Path<UserId>` in [Actix Web](https://docs.rs/actix-web/latest/actix_web/web/struct.Path.html).
 Both use Serde, so you don't need any extra Cryptid features.
+
+## Two keys in an async tool
+
+Serde uses the configuration of the thread doing the work. Async tasks can
+share a thread or move between threads, so don't keep a thread-local override
+across `.await`.
+
+The example in `examples/async_serde.rs` reads a development ID on a dedicated
+thread with `Config::set_thread_local`. It then sets the test key once with
+`Config::set_global` and serializes the same ID again.
+
+```sh
+cargo run --example async_serde --features derive
+```
 
 ## Keys and security
 
