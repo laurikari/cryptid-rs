@@ -32,7 +32,8 @@ type UserId = Field<User>;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let key = [7; 32]; // Example only. Load a persistent random key in production.
-    Config::set_global(Config::new(&key))?;
+    let config = Config::try_new(&key)?;
+    Config::set_global(config)?;
 
     let id = UserId::from(123);
     let json = serde_json::to_string(&id)?;
@@ -160,6 +161,7 @@ and prefix.
   `serde`'s `derive` feature. Cryptid no longer enables it for you.
 - Handle the result of `Config::set_global`. Repeated calls return
   `ConfigError::AlreadyConfigured`. `Config::new` now panics on an empty key.
+  Use `Config::try_new` to get `ConfigError::EmptyKey` instead.
 - In `TypeMarker` implementations, replace `fn name()` with an associated
   constant such as `const PREFIX: &'static str = "user";`.
 - For derived IDs, change `struct UserId(Field<UserIdMarker>);` to

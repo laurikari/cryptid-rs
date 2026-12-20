@@ -44,12 +44,14 @@ pub struct Config {
     pub(crate) zero_pad_length: u8,
 }
 
-/// An invalid encoding setting or a repeated call to [`Config::set_global`].
+/// An invalid key or encoding setting, or a repeated call to [`Config::set_global`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ConfigError {
     /// The global configuration was already set. The original remains in use.
     AlreadyConfigured,
+    /// The master key was empty.
+    EmptyKey,
     /// The requested authentication tag length is outside 4–8 bytes.
     InvalidMacLength,
     /// The requested minimum integer width is outside 3–8 bytes.
@@ -60,6 +62,7 @@ impl fmt::Display for ConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::AlreadyConfigured => "global configuration is already set",
+            Self::EmptyKey => "the master key must not be empty",
             Self::InvalidMacLength => "HMAC length must be 4 to 8 bytes",
             Self::InvalidZeroPadLength => "minimum integer width must be 3 to 8 bytes",
         })
@@ -76,14 +79,26 @@ impl Config {
     ///
     /// # Panics
     ///
-    /// Panics if the key is empty.
+    /// Panics if the key is empty. For keys loaded at runtime, use [`Self::try_new`].
+    #[track_caller]
     pub fn new(key: &[u8]) -> Self {
-        assert!(!key.is_empty(), "the master key must not be empty");
-        Config {
+        match Self::try_new(key) {
+            Ok(config) => config,
+            Err(err) => panic!("{err}"),
+        }
+    }
+
+    /// Uses the same defaults as [`Self::new`], returning [`ConfigError::EmptyKey`]
+    /// if the key is empty.
+    pub fn try_new(key: &[u8]) -> Result<Self, ConfigError> {
+        if key.is_empty() {
+            return Err(ConfigError::EmptyKey);
+        }
+        Ok(Self {
             hmac_length: 4,
             hkdf: Hkdf::new(None, key),
             zero_pad_length: 4,
-        }
+        })
     }
 
     /// Sets the truncated HMAC length for strings, in bytes (4 to 8).
