@@ -1,14 +1,14 @@
 #![cfg(feature = "derive")]
 
-use cryptid_rs::{Config, CryptidField, Field};
+use cryptid_rs::{self as ids, Config, CryptidField, Field};
 
 #[derive(CryptidField, Debug, PartialEq)]
 #[cryptid(prefix = "user")]
 struct UserId(Field<UserIdMarker>);
 
-#[derive(CryptidField, Debug)]
-#[cryptid(prefix = r"org.team")]
-struct TeamId(Field<TeamIdMarker>);
+#[derive(ids::CryptidField, Debug)]
+#[cryptid(prefix = r"org.team", crate = "ids")]
+struct TeamId(ids::Field<TeamIdMarker>);
 
 #[test]
 fn derived_ids_accept_integer_literals_and_database_keys() {
