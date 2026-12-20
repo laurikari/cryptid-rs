@@ -24,8 +24,11 @@ pub struct Config {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ConfigError {
+    /// The global configuration was already set. The original remains in use.
     AlreadyConfigured,
+    /// The requested authentication tag length is outside 4–8 bytes.
     InvalidMacLength,
+    /// The requested minimum integer width is outside 3–8 bytes.
     InvalidZeroPadLength,
 }
 

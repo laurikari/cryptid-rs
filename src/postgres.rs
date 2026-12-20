@@ -3,6 +3,7 @@ use postgres_types::{FromSql, IsNull, ToSql, Type};
 
 use crate::{Field, TypeMarker};
 
+/// Error type shared by the PostgreSQL conversions for fields and derived IDs.
 pub type PgError = Box<dyn std::error::Error + Sync + Send>;
 
 impl<T: TypeMarker> ToSql for Field<T> {

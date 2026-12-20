@@ -30,4 +30,8 @@ jobs:
       - run: cargo test --workspace --all-features
       - name: Check optional README example
         run: cargo test --all-features --doc -- --ignored
+      - name: Check public documentation
+        env:
+          RUSTDOCFLAGS: "-D warnings -D missing-docs"
+        run: cargo doc --workspace --all-features --no-deps
       - run: cargo clippy --workspace --all-targets --all-features -- -D warnings

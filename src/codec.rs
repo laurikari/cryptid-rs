@@ -14,13 +14,30 @@ type HmacSha256 = Hmac<Sha256>;
 #[derive(Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Error {
+    /// The suffix is not a canonical base62 encoding of a 128-bit integer.
     DecodingFailed,
+    /// FF1 could not decrypt the integer.
     DecryptionFailed,
+    /// A `Field` operation needs a global or thread-local configuration.
     NotConfigured,
+    /// The authentication tag did not match the ciphertext for this key and type.
     IncorrectMAC,
+    /// The integer width or tag length is inconsistent with the configuration.
     InvalidDataLength,
-    InvalidPrefix { received: String, expected: String },
-    SentinelMismatch { received: u8, expected: u8 },
+    /// The ID has a different type prefix or is missing its separator.
+    InvalidPrefix {
+        /// Prefix through the last underscore, or an empty string if absent.
+        received: String,
+        /// Configured prefix including the trailing underscore.
+        expected: String,
+    },
+    /// The byte marking the end of a variable-width ID is missing or incorrect.
+    SentinelMismatch {
+        /// The last nonzero byte, or zero if all bytes were zero.
+        received: u8,
+        /// The marker byte used by the encoder.
+        expected: u8,
+    },
 }
 
 impl fmt::Display for Error {

@@ -47,6 +47,7 @@ use utoipa::openapi::{
     schema::{ObjectBuilder, Schema, Type},
 };
 
+/// Builds the OpenAPI string schema using the prefix from the ID's marker.
 #[cfg(feature = "utoipa")]
 pub fn openapi_schema<T: TypeMarker>(title: &str, description: &str) -> RefOr<Schema> {
     ObjectBuilder::new()
