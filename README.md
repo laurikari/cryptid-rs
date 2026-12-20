@@ -80,8 +80,9 @@ All five integrations below support both `Field<T>` and derived IDs.
 | `schemars` | JSON Schema string definitions via Schemars 1 |
 | `utoipa` | OpenAPI string schemas via Utoipa 5. Enables `derive`. |
 
-For Diesel and `postgres-types`, derive `Debug` on your ID wrapper as shown
-above. All three PostgreSQL adapters preserve the raw integer's bits, so
+Derive `Debug` on the wrapper even if you don't use a database. This lets
+another crate enable Diesel or `postgres-types` without changing your ID type.
+All three PostgreSQL adapters preserve the raw integer's bits, so
 values above `i64::MAX` appear as negative `BIGINT`s.
 
 Schemas describe the prefix and base62 syntax. Parsing the ID also verifies

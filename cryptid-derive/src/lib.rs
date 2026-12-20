@@ -4,7 +4,9 @@ use syn::{Data, DeriveInput, Error, Fields, LitStr, Result, parse_macro_input};
 
 /// Derive an ID wrapper and its type marker for a single-field tuple struct.
 ///
-/// Diesel and postgres-types require the wrapper to implement `Debug`.
+/// The wrapper must implement `Debug` so it works with any combination of
+/// database features. The macro generates the marker by appending `Marker`
+/// to the wrapper's name.
 ///
 /// ```ignore
 /// #[derive(Debug, cryptid_rs::CryptidField)]
@@ -191,6 +193,7 @@ fn expand(input: DeriveInput) -> Result<proc_macro2::TokenStream> {
     });
 
     Ok(quote! {
+        #[doc = concat!("Type marker for `", stringify!(#name), "`.")]
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
         #visibility struct #marker;
 
@@ -199,15 +202,21 @@ fn expand(input: DeriveInput) -> Result<proc_macro2::TokenStream> {
             use ::core::result::Result;
             use ::cryptid_rs::__private::{serde, uuid};
 
+            // A downstream crate can enable Diesel or postgres-types at any time.
+            fn require_debug<T: ::core::fmt::Debug>() {}
+            let _ = require_debug::<#name>;
+
             impl ::cryptid_rs::TypeMarker for #marker {
                 fn name() -> &'static str { #prefix }
             }
 
             impl #name {
+                /// Encodes the ID as a UUID. Panics if no configuration is set.
                 pub fn encode_uuid(self) -> uuid::Uuid {
                     self.0.encode_uuid()
                 }
 
+                /// Checks and decodes a UUID for this ID type.
                 pub fn decode_uuid(uuid: uuid::Uuid) -> Result<Self, ::cryptid_rs::Error> {
                     ::cryptid_rs::Field::decode_uuid(uuid).map(Self)
                 }
