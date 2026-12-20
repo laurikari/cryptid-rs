@@ -1,6 +1,6 @@
 [package]
 name = "cryptid-rs"
-version = "0.2.1"
+version = "1.0.0"
 authors = ["Ville Laurikari <ville@laurikari.net>"]
 edition = "2024"
 rust-version = "1.85"
@@ -46,7 +46,7 @@ utoipa = { version = "5", optional = true }
 uuid = "^1.18.1"
 
 # Optional derive macro support
-cryptid-derive = { version = "0.2.0", path = "cryptid-derive", optional = true }
+cryptid-derive = { version = "=1.0.0", path = "cryptid-derive", optional = true }
 
 [features]
 default = []
