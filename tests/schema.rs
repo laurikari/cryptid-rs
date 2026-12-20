@@ -30,13 +30,37 @@ fn check_schema(schema: serde_json::Value) {
 
 #[cfg(feature = "utoipa")]
 #[test]
-fn openapi() {
-    use utoipa::{PartialSchema, ToSchema};
-    assert_ne!(Field::<Team>::name(), Field::<Group>::name());
-    assert!(!Field::<Group>::name().contains('~'));
+fn openapi_model_references_both_id_types() {
+    use utoipa::{OpenApi, PartialSchema, ToSchema};
+
+    type GroupId = Field<Group>;
+
+    #[derive(ToSchema)]
+    #[allow(dead_code)]
+    struct Membership {
+        group: GroupId,
+        team: TeamId,
+    }
+
+    #[derive(OpenApi)]
+    #[openapi(components(schemas(Membership)))]
+    struct Api;
+
+    let doc = serde_json::to_value(Api::openapi()).unwrap();
+    let schemas = &doc["components"]["schemas"];
+    let properties = &schemas["Membership"]["properties"];
+    assert_ne!(Field::<Team>::name(), GroupId::name());
     check_schema(serde_json::to_value(Field::<Team>::schema()).unwrap());
-    assert_eq!(TeamId::name(), "TeamId");
-    check_schema(serde_json::to_value(TeamId::schema()).unwrap());
+    assert_eq!(
+        properties["group"]["$ref"],
+        "#/components/schemas/Cryptid_org_7Egroup"
+    );
+    assert_eq!(properties["team"]["$ref"], "#/components/schemas/TeamId");
+    assert_eq!(
+        schemas["Cryptid_org_7Egroup"]["pattern"],
+        "^org~group_[0-9A-Za-z]+$"
+    );
+    check_schema(schemas["TeamId"].clone());
 }
 
 #[cfg(feature = "schemars")]

@@ -88,6 +88,10 @@ values above `i64::MAX` appear as negative `BIGINT`s.
 Schemas describe the prefix and base62 syntax. Parsing the ID also verifies
 its authentication tag. Generating schemas requires no key.
 
+When deriving Utoipa's `ToSchema`, declare fields as `id: UserId` using the
+type alias or newtype above. Writing `id: Field<User>` directly fails with Utoipa 5.5.
+Give derived ID types distinct names within an OpenAPI document.
+
 ## Web handlers
 
 For a route like `/users/{id}`, Serde handles path parameters without any
