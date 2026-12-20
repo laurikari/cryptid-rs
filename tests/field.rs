@@ -43,9 +43,11 @@ fn field_configuration() {
     ));
     assert_eq!(id.to_string(), encoded);
 
-    let local_encoded = Codec::new("user", &local).encode(123);
-    Config::set_thread_local(local);
-    assert_eq!(id.to_string(), local_encoded);
+    for config in [local, Config::new(&[3; 32])] {
+        let expected = Codec::new("user", &config).encode(123);
+        Config::set_thread_local(config);
+        assert_eq!(id.to_string(), expected);
+    }
     assert_eq!(
         std::thread::spawn(move || id.to_string()).join().unwrap(),
         encoded

@@ -1,15 +1,39 @@
-use std::{fmt, sync::OnceLock};
+use std::{cell::RefCell, collections::HashMap, fmt, rc::Rc, sync::OnceLock};
 
 use hkdf::Hkdf;
 use sha2::Sha256;
 
-use crate::field::clear_codec_cache;
+use crate::{Codec, Error};
 
 static GLOBAL_CONFIG: OnceLock<Config> = OnceLock::new();
 
 thread_local! {
-    static THREAD_LOCAL_CONFIG: std::cell::RefCell<Option<Config>> =
-        const { std::cell::RefCell::new(None) };
+    static LOCAL: RefCell<ThreadState> = RefCell::default();
+}
+
+// Replacing the override drops every codec built with the previous settings.
+#[derive(Default)]
+struct ThreadState {
+    local_config: Option<Config>,
+    codecs: HashMap<&'static str, Rc<Codec>>,
+}
+
+impl ThreadState {
+    fn effective(&self) -> Option<&Config> {
+        self.local_config.as_ref().or_else(|| GLOBAL_CONFIG.get())
+    }
+}
+
+pub(crate) fn codec(prefix: &'static str) -> Result<Rc<Codec>, Error> {
+    LOCAL.with_borrow_mut(|state| {
+        if let Some(codec) = state.codecs.get(prefix) {
+            return Ok(Rc::clone(codec));
+        }
+        let config = state.effective().ok_or(Error::NotConfigured)?;
+        let codec = Rc::new(Codec::new(prefix, config));
+        state.codecs.insert(prefix, Rc::clone(&codec));
+        Ok(codec)
+    })
 }
 
 /// Master key material and encoding settings for a [`Codec`](crate::Codec).
@@ -102,32 +126,23 @@ impl Config {
     /// This is useful in tests. Async tasks can share or move between threads,
     /// so this should not be used for per-request configuration.
     pub fn set_thread_local(config: Config) {
-        THREAD_LOCAL_CONFIG.with(|tl_config| {
-            *tl_config.borrow_mut() = Some(config);
+        LOCAL.set(ThreadState {
+            local_config: Some(config),
+            ..ThreadState::default()
         });
-        clear_codec_cache();
     }
 
     /// Clears the thread-local configuration for the current thread.
     pub fn clear_thread_local() {
-        THREAD_LOCAL_CONFIG.with(|tl_config| {
-            *tl_config.borrow_mut() = None;
-        });
-        clear_codec_cache();
+        LOCAL.set(ThreadState::default());
     }
 
-    /// Accesses the effective configuration, checking thread-local first, then global.
-    /// Thread-local configuration takes precedence over global configuration.
+    /// Returns the thread-local configuration, falling back to the global one.
     pub fn effective() -> Option<Config> {
-        THREAD_LOCAL_CONFIG
-            .with(|config| config.borrow().clone())
-            .or_else(Self::global)
+        LOCAL.with_borrow(|state| state.effective().cloned())
     }
 
-    /// Accesses the global configuration, if set.
-    ///
-    /// **Note**: Consider using `Config::effective()` instead, which checks
-    /// thread-local configuration first.
+    /// Returns the global configuration, ignoring any thread-local override.
     pub fn global() -> Option<Config> {
         GLOBAL_CONFIG.get().cloned()
     }
