@@ -1,3 +1,13 @@
+//! The derive macro for [cryptid-rs](https://docs.rs/cryptid-rs/).
+//!
+//! Enable `derive` on `cryptid-rs` and import `cryptid_rs::CryptidField`.
+//! You don't need a separate dependency on `cryptid-derive`.
+//!
+//! ```toml
+//! [dependencies]
+//! cryptid-rs = { version = "1", features = ["derive"] }
+//! ```
+
 use proc_macro::TokenStream;
 use quote::{format_ident, quote};
 use syn::{Data, DeriveInput, Error, Fields, LitStr, Result, parse_macro_input};
@@ -13,6 +23,10 @@ use syn::{Data, DeriveInput, Error, Fields, LitStr, Result, parse_macro_input};
 /// #[cryptid(prefix = "user")]
 /// struct UserId(cryptid_rs::Field<UserIdMarker>);
 /// ```
+///
+/// The prefix must contain at least one character. Use ASCII letters,
+/// digits, `-`, `.`, `_` or `~`. If you renamed `cryptid-rs` to `ids` in
+/// Cargo.toml, use `#[cryptid(prefix = "user", crate = "ids")]`.
 #[proc_macro_derive(CryptidField, attributes(cryptid))]
 pub fn derive_cryptid_field(input: TokenStream) -> TokenStream {
     expand(parse_macro_input!(input as DeriveInput))
@@ -20,12 +34,20 @@ pub fn derive_cryptid_field(input: TokenStream) -> TokenStream {
         .into()
 }
 
-fn prefix(input: &DeriveInput) -> Result<String> {
+fn options(input: &DeriveInput) -> Result<(String, syn::Path)> {
     let mut prefix = None;
+    let mut crate_path = None;
     for attr in input.attrs.iter().filter(|a| a.path().is_ident("cryptid")) {
         attr.parse_nested_meta(|meta| {
+            if meta.path.is_ident("crate") {
+                if crate_path.is_some() {
+                    return Err(meta.error("duplicate crate path"));
+                }
+                crate_path = Some(meta.value()?.parse::<LitStr>()?.parse()?);
+                return Ok(());
+            }
             if !meta.path.is_ident("prefix") {
-                return Err(meta.error("expected `prefix`"));
+                return Err(meta.error("expected `prefix` or `crate`"));
             }
             if prefix.is_some() {
                 return Err(meta.error("duplicate prefix"));
@@ -46,7 +68,12 @@ fn prefix(input: &DeriveInput) -> Result<String> {
             Ok(())
         })?;
     }
-    prefix.ok_or_else(|| Error::new_spanned(&input.ident, r#"expected #[cryptid(prefix = "…")]"#))
+    let prefix = prefix
+        .ok_or_else(|| Error::new_spanned(&input.ident, r#"expected #[cryptid(prefix = "…")]"#))?;
+    Ok((
+        prefix,
+        crate_path.unwrap_or_else(|| syn::parse_quote!(::cryptid_rs)),
+    ))
 }
 
 fn expand(input: DeriveInput) -> Result<proc_macro2::TokenStream> {
@@ -63,10 +90,10 @@ fn expand(input: DeriveInput) -> Result<proc_macro2::TokenStream> {
             ),
         ));
     }
-    let prefix = prefix(&input)?;
+    let (prefix, crate_path) = options(&input)?;
 
     let diesel_impl = cfg!(feature = "diesel").then(|| {
-        let field = quote!(::cryptid_rs::Field<#marker>);
+        let field = quote!(#crate_path::Field<#marker>);
         let types = [quote!(sql_types::BigInt), quote!(sql_types::Nullable<sql_types::BigInt>)];
         let bindings = types.iter().map(|sql_type| {
             // Field is Copy even if the user's wrapper isn't. Bind the inner
@@ -88,7 +115,7 @@ fn expand(input: DeriveInput) -> Result<proc_macro2::TokenStream> {
             }
         });
         quote! {
-            use ::cryptid_rs::__private::diesel::{deserialize, expression, pg, serialize, sql_types};
+            use #crate_path::__private::diesel::{deserialize, expression, pg, serialize, sql_types};
             #(#bindings)*
 
             impl deserialize::FromSql<sql_types::BigInt, pg::Pg> for #name {
@@ -107,11 +134,11 @@ fn expand(input: DeriveInput) -> Result<proc_macro2::TokenStream> {
     });
 
     let sqlx_impl = cfg!(feature = "sqlx").then(|| quote! {
-        use ::cryptid_rs::__private::sqlx;
+        use #crate_path::__private::sqlx;
 
         impl sqlx::Type<sqlx::Postgres> for #name {
             fn type_info() -> sqlx::postgres::PgTypeInfo {
-                <::cryptid_rs::Field<#marker> as sqlx::Type<sqlx::Postgres>>::type_info()
+                <#crate_path::Field<#marker> as sqlx::Type<sqlx::Postgres>>::type_info()
             }
         }
 
@@ -126,40 +153,40 @@ fn expand(input: DeriveInput) -> Result<proc_macro2::TokenStream> {
 
         impl<'r> sqlx::Decode<'r, sqlx::Postgres> for #name {
             fn decode(value: sqlx::postgres::PgValueRef<'r>) -> Result<Self, sqlx::error::BoxDynError> {
-                ::cryptid_rs::Field::decode(value).map(Self)
+                #crate_path::Field::decode(value).map(Self)
             }
         }
     });
 
     let postgres_impl = cfg!(feature = "postgres-types").then(|| quote! {
-        use ::cryptid_rs::__private::{bytes, postgres_types as pg_types};
+        use #crate_path::__private::{bytes, postgres_types as pg_types};
 
         impl pg_types::ToSql for #name {
-            fn to_sql(&self, ty: &pg_types::Type, out: &mut bytes::BytesMut) -> Result<pg_types::IsNull, ::cryptid_rs::__private::PgError> {
+            fn to_sql(&self, ty: &pg_types::Type, out: &mut bytes::BytesMut) -> Result<pg_types::IsNull, #crate_path::__private::PgError> {
                 pg_types::ToSql::to_sql(&self.0, ty, out)
             }
 
             fn accepts(ty: &pg_types::Type) -> bool {
-                <::cryptid_rs::Field<#marker> as pg_types::ToSql>::accepts(ty)
+                <#crate_path::Field<#marker> as pg_types::ToSql>::accepts(ty)
             }
 
             pg_types::to_sql_checked!();
         }
 
         impl<'a> pg_types::FromSql<'a> for #name {
-            fn from_sql(ty: &pg_types::Type, raw: &'a [u8]) -> Result<Self, ::cryptid_rs::__private::PgError> {
+            fn from_sql(ty: &pg_types::Type, raw: &'a [u8]) -> Result<Self, #crate_path::__private::PgError> {
                 pg_types::FromSql::from_sql(ty, raw).map(Self)
             }
 
             fn accepts(ty: &pg_types::Type) -> bool {
-                <::cryptid_rs::Field<#marker> as pg_types::FromSql>::accepts(ty)
+                <#crate_path::Field<#marker> as pg_types::FromSql>::accepts(ty)
             }
         }
     });
 
     let schemars_impl = cfg!(feature = "schemars").then(|| {
         quote! {
-            use ::cryptid_rs::__private::schemars;
+            use #crate_path::__private::schemars;
 
             impl schemars::JsonSchema for #name {
                 fn schema_name() -> ::std::borrow::Cow<'static, str> {
@@ -171,7 +198,7 @@ fn expand(input: DeriveInput) -> Result<proc_macro2::TokenStream> {
                 }
 
                 fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-                    <::cryptid_rs::Field<#marker> as schemars::JsonSchema>::json_schema(generator)
+                    <#crate_path::Field<#marker> as schemars::JsonSchema>::json_schema(generator)
                 }
             }
         }
@@ -180,11 +207,11 @@ fn expand(input: DeriveInput) -> Result<proc_macro2::TokenStream> {
     let utoipa_impl = cfg!(feature = "utoipa").then(|| {
         let description = description(&name.to_string());
         quote! {
-            use ::cryptid_rs::__private::utoipa;
+            use #crate_path::__private::utoipa;
 
             impl utoipa::PartialSchema for #name {
                 fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
-                    ::cryptid_rs::__private::openapi_schema::<#marker>(stringify!(#name), #description)
+                    #crate_path::__private::openapi_schema::<#marker>(stringify!(#name), #description)
                 }
             }
 
@@ -200,13 +227,13 @@ fn expand(input: DeriveInput) -> Result<proc_macro2::TokenStream> {
         // Scope imports to one expansion, even when a module defines several IDs.
         const _: () = {
             use ::core::result::Result;
-            use ::cryptid_rs::__private::{serde, uuid};
+            use #crate_path::__private::{serde, uuid};
 
             // A downstream crate can enable Diesel or postgres-types at any time.
             fn require_debug<T: ::core::fmt::Debug>() {}
             let _ = require_debug::<#name>;
 
-            impl ::cryptid_rs::TypeMarker for #marker {
+            impl #crate_path::TypeMarker for #marker {
                 fn name() -> &'static str { #prefix }
             }
 
@@ -217,20 +244,20 @@ fn expand(input: DeriveInput) -> Result<proc_macro2::TokenStream> {
                 }
 
                 /// Checks and decodes a UUID for this ID type.
-                pub fn decode_uuid(uuid: uuid::Uuid) -> Result<Self, ::cryptid_rs::Error> {
-                    ::cryptid_rs::Field::decode_uuid(uuid).map(Self)
+                pub fn decode_uuid(uuid: uuid::Uuid) -> Result<Self, #crate_path::Error> {
+                    #crate_path::Field::decode_uuid(uuid).map(Self)
                 }
             }
 
             impl ::core::str::FromStr for #name {
-                type Err = ::cryptid_rs::Error;
+                type Err = #crate_path::Error;
                 fn from_str(encoded: &str) -> Result<Self, Self::Err> {
                     encoded.parse().map(Self)
                 }
             }
 
             impl From<u64> for #name {
-                fn from(id: u64) -> Self { Self(::cryptid_rs::Field::from(id)) }
+                fn from(id: u64) -> Self { Self(#crate_path::Field::from(id)) }
             }
 
             impl From<#name> for u64 {
@@ -258,7 +285,7 @@ fn expand(input: DeriveInput) -> Result<proc_macro2::TokenStream> {
             }
 
             impl ::core::ops::Deref for #name {
-                type Target = ::cryptid_rs::Field<#marker>;
+                type Target = #crate_path::Field<#marker>;
                 fn deref(&self) -> &Self::Target { &self.0 }
             }
 
@@ -274,7 +301,7 @@ fn expand(input: DeriveInput) -> Result<proc_macro2::TokenStream> {
 
             impl<'de> serde::Deserialize<'de> for #name {
                 fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-                    ::cryptid_rs::Field::deserialize(deserializer).map(Self)
+                    #crate_path::Field::deserialize(deserializer).map(Self)
                 }
             }
 
