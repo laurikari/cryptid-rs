@@ -20,6 +20,10 @@ all-features = true
 name = "async_serde"
 required-features = ["derive"]
 
+[[example]]
+name = "passkey_handles"
+required-features = ["derive"]
+
 [dev-dependencies]
 rand = { version = "0.10", default-features = false }
 serde_json = "^1.0.145"
