@@ -76,6 +76,7 @@ underscore. For example, `user_VTa3YCz2u3C` is 16 characters long.
 
 The default build includes Serde and UUID support.
 
+Use the type alias above for a plain ID, or a newtype to add your own methods.
 With `features = ["derive"]`, `CryptidField` implements `TypeMarker`,
 conversions, parsing, display and Serde for the newtype.
 
@@ -111,23 +112,19 @@ Give derived ID types distinct names within an OpenAPI document.
 
 ## Web handlers
 
-For a route like `/users/{id}`, Serde handles path parameters without any
-extra Cryptid features. Initialize the global configuration before serving requests.
-
-- In [Axum](https://docs.rs/axum/latest/axum/extract/struct.Path.html), import
-  `axum::extract::Path` and use `Path(id): Path<UserId>` as the handler parameter.
-- In [Actix Web](https://docs.rs/actix-web/latest/actix_web/web/struct.Path.html),
-  take `id: web::Path<UserId>` and call `id.into_inner()` to get the typed ID.
+For `/users/{id}`, use `Path(id): Path<UserId>` in
+[Axum](https://docs.rs/axum/latest/axum/extract/struct.Path.html) or
+`id: web::Path<UserId>` in [Actix Web](https://docs.rs/actix-web/latest/actix_web/web/struct.Path.html).
+Both use Serde, so you don't need any extra Cryptid features.
 
 ## Keys and security
 
 - Generate 32 random bytes once, store them in a secret manager and use the
   same bytes on every instance. Keep a recoverable backup. Losing the key
   makes existing IDs unreadable. A leaked key lets others read and issue IDs.
-- The same key, type, settings and number always produce the same ID. Repeated
-  IDs are recognizable. By default the suffix is 11 characters through
-  `u32::MAX` and grows with larger integers. Use `zero_pad_length(8)` to
-  keep the integer width fixed.
+- The same key, prefix, settings and number always produce the same ID.
+  By default, the length can reveal the approximate size of the number.
+  Use `zero_pad_length(8)` to keep the integer width fixed.
 - Each type gets separate encryption and authentication keys via
   [HKDF-SHA256](https://www.rfc-editor.org/rfc/rfc5869#section-3.2).
   Cryptid encrypts the integer with binary FF1 using AES-256, then checks a
