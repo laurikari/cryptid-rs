@@ -16,9 +16,14 @@ exclude = ["fuzz"]
 [package.metadata.docs.rs]
 all-features = true
 
+[[example]]
+name = "async_serde"
+required-features = ["derive"]
+
 [dev-dependencies]
 rand = { version = "0.10", default-features = false }
 serde_json = "^1.0.145"
+tokio = { version = "1", features = ["macros", "rt", "sync"] }
 
 [dependencies]
 aes = "0.9"
