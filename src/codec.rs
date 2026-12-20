@@ -226,11 +226,12 @@ fn integer_width(num: u64, min_width: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ConfigError;
     use rand::RngExt;
 
     #[test]
     fn test_defaults() {
-        let codec = Codec::new("test", &Config::new(b"Test key here"));
+        let codec = Codec::new("test", &Config::try_new(b"Test key here").unwrap());
         let test_cases = [
             (0, "test_g1HdsEGpXp5"),
             (1, "test_bTPc8uxHEwv"),
@@ -383,6 +384,11 @@ mod tests {
     }
 
     #[test]
+    fn empty_key_is_a_configuration_error() {
+        assert_eq!(Config::try_new(b"").err(), Some(ConfigError::EmptyKey));
+    }
+
+    #[test]
     #[should_panic(expected = "the master key must not be empty")]
     fn rejects_empty_key() {
         Config::new(b"");
@@ -390,8 +396,6 @@ mod tests {
 
     #[test]
     fn rejects_invalid_lengths() {
-        use crate::ConfigError;
-
         let config = Config::new(&[7; 32]);
         for n in 0..=u8::MAX {
             if !(3..=8).contains(&n) {
