@@ -3,7 +3,7 @@
 mod codec;
 mod config;
 mod field;
-#[cfg(feature = "postgres-types")]
+#[cfg(any(feature = "postgres-types", feature = "sqlx", feature = "diesel"))]
 mod postgres;
 #[cfg(any(feature = "schemars", feature = "utoipa"))]
 mod schema;

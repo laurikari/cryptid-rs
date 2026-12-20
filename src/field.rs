@@ -4,20 +4,6 @@ use std::hash::{Hash, Hasher};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use uuid::Uuid;
 
-#[cfg(feature = "diesel")]
-use diesel::deserialize::{self, FromSql, Queryable};
-#[cfg(feature = "diesel")]
-use diesel::expression::AsExpression;
-#[cfg(feature = "diesel")]
-use diesel::pg::{Pg, PgValue};
-#[cfg(feature = "diesel")]
-use diesel::serialize::{self, Output, ToSql};
-#[cfg(feature = "diesel")]
-use diesel::sql_types::BigInt;
-
-#[cfg(feature = "sqlx")]
-use sqlx::{Postgres, Type, postgres::PgTypeInfo};
-
 use crate::{Error, config};
 
 /// Identifies a distinct kind of object for [`Field`].
@@ -34,11 +20,11 @@ pub trait TypeMarker: std::fmt::Debug {
 /// Initialize [`crate::Config::set_global`] before formatting or encoding IDs. Without
 /// a global or thread-local configuration, formatting and [`Self::encode_uuid`]
 /// panic, while parsing and Serde operations return an error.
-#[cfg_attr(feature = "diesel", derive(AsExpression))]
-#[cfg_attr(feature = "diesel", diesel(sql_type = BigInt))]
+#[cfg_attr(feature = "diesel", derive(diesel::expression::AsExpression))]
+#[cfg_attr(feature = "diesel", diesel(sql_type = diesel::sql_types::BigInt))]
 #[derive(Debug)]
 pub struct Field<T: TypeMarker> {
-    pub(crate) id: u64,
+    id: u64,
     _marker: std::marker::PhantomData<T>,
 }
 
@@ -130,65 +116,5 @@ impl<T: TypeMarker> std::str::FromStr for Field<T> {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         config::codec(T::name())?.decode(s).map(Self::from)
-    }
-}
-
-// -- Diesel compatibility for postgres --
-#[cfg(feature = "diesel")]
-impl<T: TypeMarker> ToSql<BigInt, Pg> for Field<T> {
-    fn to_sql(&self, out: &mut Output<'_, '_, Pg>) -> serialize::Result {
-        <i64 as ToSql<BigInt, Pg>>::to_sql(&(self.id as i64), &mut out.reborrow())
-    }
-}
-
-#[cfg(feature = "diesel")]
-impl<T: TypeMarker> FromSql<BigInt, Pg> for Field<T> {
-    fn from_sql(bytes: PgValue<'_>) -> deserialize::Result<Self> {
-        let id = <i64 as FromSql<BigInt, Pg>>::from_sql(bytes)?;
-        Ok(Field::from(id as u64))
-    }
-}
-
-#[cfg(feature = "diesel")]
-impl<T> Queryable<BigInt, Pg> for Field<T>
-where
-    T: TypeMarker,
-{
-    type Row = <i64 as Queryable<BigInt, Pg>>::Row;
-
-    fn build(row: Self::Row) -> deserialize::Result<Self> {
-        let id = i64::build(row)?;
-        Ok(Field::from(id as u64))
-    }
-}
-
-// -- SQLx compatibility for postgres --
-
-#[cfg(feature = "sqlx")]
-// Type implementation for SQLx
-impl<T: TypeMarker> Type<Postgres> for Field<T> {
-    fn type_info() -> PgTypeInfo {
-        <i64 as Type<Postgres>>::type_info()
-    }
-}
-
-#[cfg(feature = "sqlx")]
-// Encode implementation for SQLx (for parameters)
-impl<'q, T: TypeMarker> sqlx::Encode<'q, Postgres> for Field<T> {
-    fn encode_by_ref(
-        &self,
-        buf: &mut sqlx::postgres::PgArgumentBuffer,
-    ) -> Result<sqlx::encode::IsNull, sqlx::error::BoxDynError> {
-        let id = self.id as i64;
-        <i64 as sqlx::Encode<Postgres>>::encode_by_ref(&id, buf)
-    }
-}
-
-#[cfg(feature = "sqlx")]
-// Decode implementation for SQLx (for query results)
-impl<'r, T: TypeMarker> sqlx::Decode<'r, Postgres> for Field<T> {
-    fn decode(value: sqlx::postgres::PgValueRef<'r>) -> Result<Self, sqlx::error::BoxDynError> {
-        let id = <i64 as sqlx::Decode<Postgres>>::decode(value)?;
-        Ok(Field::from(id as u64))
     }
 }
