@@ -8,7 +8,7 @@
 //! cryptid-rs = { version = "1", features = ["derive"] }
 //! ```
 
-use proc_macro::TokenStream;
+use proc_macro2::{Ident, TokenStream};
 use quote::quote;
 use syn::{Data, DeriveInput, Error, Fields, LitStr, Result, parse_macro_input};
 
@@ -21,7 +21,7 @@ use syn::{Data, DeriveInput, Error, Fields, LitStr, Result, parse_macro_input};
 /// digits, `-`, `.`, `_` or `~`. If you renamed `cryptid-rs` to `ids` in
 /// Cargo.toml, use `#[cryptid(prefix = "user", crate = "ids")]`.
 #[proc_macro_derive(CryptidField, attributes(cryptid))]
-pub fn derive_cryptid_field(input: TokenStream) -> TokenStream {
+pub fn derive_cryptid_field(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     expand(parse_macro_input!(input as DeriveInput))
         .unwrap_or_else(Error::into_compile_error)
         .into()
@@ -69,7 +69,7 @@ fn options(input: &DeriveInput) -> Result<(String, syn::Path)> {
     ))
 }
 
-fn expand(input: DeriveInput) -> Result<proc_macro2::TokenStream> {
+fn expand(input: DeriveInput) -> Result<TokenStream> {
     let name = &input.ident;
     let is_newtype = matches!(&input.data, Data::Struct(s)
         if matches!(&s.fields, Fields::Unnamed(fields) if fields.unnamed.len() == 1));
@@ -81,138 +81,21 @@ fn expand(input: DeriveInput) -> Result<proc_macro2::TokenStream> {
     }
     let (prefix, crate_path) = options(&input)?;
 
-    let diesel_impl = cfg!(feature = "diesel").then(|| {
-        let field = quote!(#crate_path::Field<#name>);
-        let types = [quote!(sql_types::BigInt), quote!(sql_types::Nullable<sql_types::BigInt>)];
-        let bindings = types.iter().map(|sql_type| {
-            // Field is Copy even if the user's wrapper isn't. Bind the inner
-            // value to reuse Diesel's expression type for all borrow levels.
-            let wrappers = [quote!(#name), quote!(&#name), quote!(&&#name)];
-            quote! {
-                impl serialize::ToSql<#sql_type, pg::Pg> for #name {
-                    fn to_sql<'b>(&'b self, out: &mut serialize::Output<'b, '_, pg::Pg>) -> serialize::Result {
-                        <#field as serialize::ToSql<#sql_type, pg::Pg>>::to_sql(&self.0, out)
-                    }
-                }
-
-                #(impl expression::AsExpression<#sql_type> for #wrappers {
-                    type Expression = <#field as expression::AsExpression<#sql_type>>::Expression;
-                    fn as_expression(self) -> Self::Expression {
-                        <#field as expression::AsExpression<#sql_type>>::as_expression(self.0)
-                    }
-                })*
-            }
-        });
-        quote! {
-            use #crate_path::__private::diesel::{deserialize, expression, pg, serialize, sql_types};
-            #(#bindings)*
-
-            impl deserialize::FromSql<sql_types::BigInt, pg::Pg> for #name {
-                fn from_sql(bytes: pg::PgValue<'_>) -> deserialize::Result<Self> {
-                    <#field as deserialize::FromSql<sql_types::BigInt, pg::Pg>>::from_sql(bytes).map(Self)
-                }
-            }
-
-            impl deserialize::Queryable<sql_types::BigInt, pg::Pg> for #name {
-                type Row = <#field as deserialize::Queryable<sql_types::BigInt, pg::Pg>>::Row;
-                fn build(row: Self::Row) -> deserialize::Result<Self> {
-                    <#field as deserialize::Queryable<sql_types::BigInt, pg::Pg>>::build(row).map(Self)
-                }
-            }
-        }
-    });
-
-    let sqlx_impl = cfg!(feature = "sqlx").then(|| quote! {
-        use #crate_path::__private::sqlx;
-
-        impl sqlx::Type<sqlx::Postgres> for #name {
-            fn type_info() -> sqlx::postgres::PgTypeInfo {
-                <#crate_path::Field<#name> as sqlx::Type<sqlx::Postgres>>::type_info()
-            }
-        }
-
-        impl<'q> sqlx::Encode<'q, sqlx::Postgres> for #name {
-            fn encode_by_ref(
-                &self,
-                buf: &mut sqlx::postgres::PgArgumentBuffer,
-            ) -> Result<sqlx::encode::IsNull, sqlx::error::BoxDynError> {
-                self.0.encode_by_ref(buf)
-            }
-        }
-
-        impl<'r> sqlx::Decode<'r, sqlx::Postgres> for #name {
-            fn decode(value: sqlx::postgres::PgValueRef<'r>) -> Result<Self, sqlx::error::BoxDynError> {
-                #crate_path::Field::decode(value).map(Self)
-            }
-        }
-    });
-
-    let postgres_impl = cfg!(feature = "postgres-types").then(|| quote! {
-        use #crate_path::__private::{bytes, postgres_types as pg_types};
-
-        impl pg_types::ToSql for #name {
-            fn to_sql(&self, ty: &pg_types::Type, out: &mut bytes::BytesMut) -> Result<pg_types::IsNull, #crate_path::__private::PgError> {
-                pg_types::ToSql::to_sql(&self.0, ty, out)
-            }
-
-            fn accepts(ty: &pg_types::Type) -> bool {
-                <#crate_path::Field<#name> as pg_types::ToSql>::accepts(ty)
-            }
-
-            pg_types::to_sql_checked!();
-        }
-
-        impl<'a> pg_types::FromSql<'a> for #name {
-            fn from_sql(ty: &pg_types::Type, raw: &'a [u8]) -> Result<Self, #crate_path::__private::PgError> {
-                pg_types::FromSql::from_sql(ty, raw).map(Self)
-            }
-
-            fn accepts(ty: &pg_types::Type) -> bool {
-                <#crate_path::Field<#name> as pg_types::FromSql>::accepts(ty)
-            }
-        }
-    });
-
-    let schemars_impl = cfg!(feature = "schemars").then(|| {
-        quote! {
-            use #crate_path::__private::schemars;
-
-            impl schemars::JsonSchema for #name {
-                fn schema_name() -> ::std::borrow::Cow<'static, str> {
-                    ::std::borrow::Cow::Borrowed(stringify!(#name))
-                }
-
-                fn schema_id() -> ::std::borrow::Cow<'static, str> {
-                    ::std::borrow::Cow::Borrowed(::core::any::type_name::<Self>())
-                }
-
-                fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-                    <#crate_path::Field<#name> as schemars::JsonSchema>::json_schema(generator)
-                }
-            }
-        }
-    });
-
-    let utoipa_impl = cfg!(feature = "utoipa").then(|| {
-        let description = description(&name.to_string());
-        quote! {
-            use #crate_path::__private::utoipa;
-
-            impl utoipa::PartialSchema for #name {
-                fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
-                    #crate_path::__private::openapi_schema::<#name>(stringify!(#name), #description)
-                }
-            }
-
-            impl utoipa::ToSchema for #name {}
-        }
-    });
+    let field = quote!(#crate_path::Field<#name>);
+    let integrations = [
+        cfg!(feature = "diesel").then(|| diesel_impl(name, &field)),
+        cfg!(feature = "sqlx").then(|| sqlx_impl(name, &field)),
+        cfg!(feature = "postgres-types").then(|| postgres_impl(name, &field)),
+        cfg!(feature = "schemars").then(|| schemars_impl(name, &field)),
+        cfg!(feature = "utoipa").then(|| utoipa_impl(name)),
+    ];
 
     Ok(quote! {
         // Scope imports to one expansion, even when a module defines several IDs.
         const _: () = {
             use ::core::result::Result;
-            use #crate_path::__private::{serde, uuid};
+            use #crate_path::__private as __cryptid;
+            use __cryptid::{serde, uuid};
 
             impl #crate_path::TypeMarker for #name {
                 const PREFIX: &'static str = #prefix;
@@ -226,7 +109,7 @@ fn expand(input: DeriveInput) -> Result<proc_macro2::TokenStream> {
 
                 /// Checks and decodes a UUID for this ID type.
                 pub fn decode_uuid(uuid: uuid::Uuid) -> Result<Self, #crate_path::Error> {
-                    #crate_path::Field::decode_uuid(uuid).map(Self)
+                    <#field>::decode_uuid(uuid).map(Self)
                 }
             }
 
@@ -238,7 +121,7 @@ fn expand(input: DeriveInput) -> Result<proc_macro2::TokenStream> {
             }
 
             impl From<u64> for #name {
-                fn from(id: u64) -> Self { Self(#crate_path::Field::from(id)) }
+                fn from(id: u64) -> Self { Self(<#field>::from(id)) }
             }
 
             impl From<#name> for u64 {
@@ -273,29 +156,143 @@ fn expand(input: DeriveInput) -> Result<proc_macro2::TokenStream> {
 
             impl<'de> serde::Deserialize<'de> for #name {
                 fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-                    #crate_path::Field::deserialize(deserializer).map(Self)
+                    <#field>::deserialize(deserializer).map(Self)
                 }
             }
 
-            #diesel_impl
-            #sqlx_impl
-            #postgres_impl
-            #schemars_impl
-            #utoipa_impl
+            #(#integrations)*
         };
     })
 }
 
-fn description(name: &str) -> String {
-    let mut result = String::new();
-    for (idx, ch) in name.strip_suffix("Id").unwrap_or(name).chars().enumerate() {
-        if idx != 0 && ch.is_uppercase() {
-            result.push(' ');
-            result.push(ch.to_ascii_lowercase());
-        } else {
-            result.push(ch);
+fn diesel_impl(name: &Ident, field: &TokenStream) -> TokenStream {
+    let types = [
+        quote!(sql_types::BigInt),
+        quote!(sql_types::Nullable<sql_types::BigInt>),
+    ];
+    let bindings = types.iter().map(|sql_type| {
+        // Field is Copy even if the user's wrapper isn't. Bind the inner
+        // value to reuse Diesel's expression type for all borrow levels.
+        let wrappers = [quote!(#name), quote!(&#name), quote!(&&#name)];
+        quote! {
+            impl serialize::ToSql<#sql_type, pg::Pg> for #name {
+                fn to_sql<'b>(&'b self, out: &mut serialize::Output<'b, '_, pg::Pg>) -> serialize::Result {
+                    <#field as serialize::ToSql<#sql_type, pg::Pg>>::to_sql(&self.0, out)
+                }
+            }
+
+            #(impl expression::AsExpression<#sql_type> for #wrappers {
+                type Expression = <#field as expression::AsExpression<#sql_type>>::Expression;
+                fn as_expression(self) -> Self::Expression {
+                    <#field as expression::AsExpression<#sql_type>>::as_expression(self.0)
+                }
+            })*
+        }
+    });
+    quote! {
+        use __cryptid::diesel::{deserialize, expression, pg, serialize, sql_types};
+        #(#bindings)*
+
+        impl deserialize::FromSql<sql_types::BigInt, pg::Pg> for #name {
+            fn from_sql(bytes: pg::PgValue<'_>) -> deserialize::Result<Self> {
+                <#field as deserialize::FromSql<sql_types::BigInt, pg::Pg>>::from_sql(bytes).map(Self)
+            }
+        }
+
+        impl deserialize::Queryable<sql_types::BigInt, pg::Pg> for #name {
+            type Row = i64;
+            fn build(row: Self::Row) -> deserialize::Result<Self> {
+                Ok(Self::from(row))
+            }
         }
     }
-    result.push_str(" identifier.");
-    result
+}
+
+fn sqlx_impl(name: &Ident, field: &TokenStream) -> TokenStream {
+    quote! {
+        use __cryptid::sqlx;
+
+        impl sqlx::Type<sqlx::Postgres> for #name {
+            fn type_info() -> sqlx::postgres::PgTypeInfo {
+                <#field as sqlx::Type<sqlx::Postgres>>::type_info()
+            }
+        }
+
+        impl<'q> sqlx::Encode<'q, sqlx::Postgres> for #name {
+            fn encode_by_ref(
+                &self,
+                buf: &mut sqlx::postgres::PgArgumentBuffer,
+            ) -> Result<sqlx::encode::IsNull, sqlx::error::BoxDynError> {
+                self.0.encode_by_ref(buf)
+            }
+        }
+
+        impl<'r> sqlx::Decode<'r, sqlx::Postgres> for #name {
+            fn decode(value: sqlx::postgres::PgValueRef<'r>) -> Result<Self, sqlx::error::BoxDynError> {
+                <#field>::decode(value).map(Self)
+            }
+        }
+    }
+}
+
+fn postgres_impl(name: &Ident, field: &TokenStream) -> TokenStream {
+    quote! {
+        use __cryptid::{bytes, postgres_types as pg_types};
+
+        impl pg_types::ToSql for #name {
+            fn to_sql(&self, ty: &pg_types::Type, out: &mut bytes::BytesMut) -> Result<pg_types::IsNull, __cryptid::PgError> {
+                pg_types::ToSql::to_sql(&self.0, ty, out)
+            }
+
+            fn accepts(ty: &pg_types::Type) -> bool {
+                <#field as pg_types::ToSql>::accepts(ty)
+            }
+
+            pg_types::to_sql_checked!();
+        }
+
+        impl<'a> pg_types::FromSql<'a> for #name {
+            fn from_sql(ty: &pg_types::Type, raw: &'a [u8]) -> Result<Self, __cryptid::PgError> {
+                pg_types::FromSql::from_sql(ty, raw).map(Self)
+            }
+
+            fn accepts(ty: &pg_types::Type) -> bool {
+                <#field as pg_types::FromSql>::accepts(ty)
+            }
+        }
+    }
+}
+
+fn schemars_impl(name: &Ident, field: &TokenStream) -> TokenStream {
+    quote! {
+        use __cryptid::schemars;
+
+        impl schemars::JsonSchema for #name {
+            fn schema_name() -> ::std::borrow::Cow<'static, str> {
+                ::std::borrow::Cow::Borrowed(stringify!(#name))
+            }
+
+            fn schema_id() -> ::std::borrow::Cow<'static, str> {
+                ::std::borrow::Cow::Borrowed(::core::any::type_name::<Self>())
+            }
+
+            fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+                <#field as schemars::JsonSchema>::json_schema(generator)
+            }
+        }
+    }
+}
+
+fn utoipa_impl(name: &Ident) -> TokenStream {
+    quote! {
+        use __cryptid::utoipa;
+
+        impl utoipa::PartialSchema for #name {
+            fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+                __cryptid::openapi_schema::<#name>(stringify!(#name))
+            }
+        }
+
+        impl utoipa::ToSchema for #name {}
+    }
 }
